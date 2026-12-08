@@ -12,7 +12,7 @@ class LicenseNoticesTest {
         assertTrue("Version 3" in license)
 
         val thirdParty = LicenseNotices.load("THIRDPARTY")
-        assertTrue("jediterm" in thirdParty)
+        assertTrue("aircompressor-v3" in thirdParty)
         assertFalse("mixpanel-java" in thirdParty)
     }
 }

@@ -6,7 +6,7 @@
 
 | 路径 | 职责说明 |
 | --- | --- |
-| `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板、内置协议与核心定制模块（SSH / RDP / `masterpassword` / `aot`） |
+| `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板、内置协议与核心定制模块（SSH / RDP / `masterpassword` / `aot` / `tlog`） |
 | `src/main/csharp/RdpActiveXHost.cs` | Windows 原生 MSTSC ActiveX 宿主源码（构建期由本机 `csc.exe` 编译打包） |
 | `src/main/resources/` | 图标资源、`scripts/system-status.sh` 与 `i18n/messages*.properties` |
 | `src/test/kotlin/`、`src/test/resources/` | JUnit 5 + Kotlin Test 单测及 Testcontainers Dockerfile（如 `sshd/`） |

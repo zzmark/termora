@@ -18,6 +18,7 @@
 - **Windows 内嵌 RDP 客户端**：集成原生 MSTSC ActiveX 宿主，支持显示设置、连接信息浮窗与独立全屏窗口，[详见文档](docs/features/rdp.md)。
 - **RDP 代理与 SSH 跳板机**：支持 HTTP、SOCKS5 代理和 SSH 跳板机转发 RDP 连接，[详见文档](docs/features/rdp.md)。
 - **SSH 终端系统状态栏**：参考 MobaXterm，底部单行展示 CPU 历史、内存、网络、用户与存储使用率，支持模块显隐、详情复制和常规开关，[详见文档](docs/features/ssh-system-status.md)。
+- **终端 Asciinema 录制**：支持 asciicast v3 录制、v2/v3 回放、可选键盘输入录制，且支持 zstd 压缩录像，[详见文档](docs/features/terminal-recording.md)。
 - **自定义终端主题**：支持复制、重命名、删除、重置与编辑 24 项配色，[详见文档](docs/features/custom-themes.md)。
 - **主机标签页颜色**：主机树与标签页右键可设预设色或自定义颜色。
 - **自动 AOT Cache 加速**：Windows ZIP 与 Linux tar.gz 自动探测并训练 JDK 25 AOT Cache 缩短冷启动，失败自动回退，[详见文档](docs/features/aot-cache.md)。
