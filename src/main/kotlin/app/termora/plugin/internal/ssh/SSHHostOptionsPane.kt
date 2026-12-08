@@ -84,7 +84,10 @@ internal class SSHHostOptionsPane(private val accountOwner: AccountOwner) : Opti
         } else if (authenticationType == AuthenticationType.SSHAgent) {
             authentication = authentication.copy(
                 type = authenticationType,
-                password = generalOption.sshAgentComboBox.selectedItem?.toString() ?: StringUtils.EMPTY
+                password = SshAgentConfiguration.persistedValue(
+                    generalOption.sshAgentComboBox.selectedItem?.toString(),
+                    SystemInfo.isWindows,
+                )
             )
         }
 

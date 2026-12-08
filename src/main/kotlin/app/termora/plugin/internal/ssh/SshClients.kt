@@ -53,8 +53,6 @@ import org.apache.sshd.server.forward.AcceptAllForwardingFilter
 import org.apache.sshd.server.forward.RejectAllForwardingFilter
 import org.eclipse.jgit.internal.transport.sshd.JGitClientSession
 import org.eclipse.jgit.internal.transport.sshd.JGitSshClient
-import org.eclipse.jgit.internal.transport.sshd.agent.connector.PageantConnector
-import org.eclipse.jgit.internal.transport.sshd.agent.connector.UnixDomainSocketConnector
 import org.eclipse.jgit.internal.transport.sshd.proxy.AbstractClientProxyConnector
 import org.eclipse.jgit.internal.transport.sshd.proxy.HttpClientConnector
 import org.eclipse.jgit.internal.transport.sshd.proxy.Socks5ClientConnector
@@ -305,20 +303,19 @@ object SshClients {
 
         // ssh-agent
         if (host.authentication.type == AuthenticationType.SSHAgent) {
-            if (SystemInfo.isMacOS) {
-                val file = FileUtils.getFile(Application.getBaseDataDir(), "config", "ssh-agent.sock")
-                if (file.exists()) {
-                    entry.setProperty(SshConstants.IDENTITY_AGENT, file.absolutePath)
-                }
+            val specialMacSocket = if (SystemInfo.isMacOS) {
+                FileUtils.getFile(Application.getBaseDataDir(), "config", "ssh-agent.sock")
+                    .takeIf { it.exists() }
+                    ?.absolutePath
+            } else {
+                null
             }
-            if (entry.getProperty(SshConstants.IDENTITY_AGENT).isNullOrBlank()) {
-                if (host.authentication.password.isNotBlank())
-                    entry.setProperty(SshConstants.IDENTITY_AGENT, host.authentication.password)
-                else if (SystemInfo.isWindows)
-                    entry.setProperty(SshConstants.IDENTITY_AGENT, PageantConnector.DESCRIPTOR.identityAgent)
-                else
-                    entry.setProperty(SshConstants.IDENTITY_AGENT, UnixDomainSocketConnector.DESCRIPTOR.identityAgent)
-            }
+            SshAgentConfiguration.resolve(
+                persistedValue = host.authentication.password,
+                isWindows = SystemInfo.isWindows,
+                isMacOS = SystemInfo.isMacOS,
+                specialMacSocket = specialMacSocket,
+            )?.let { entry.setProperty(SshConstants.IDENTITY_AGENT, it) }
         }
 
         val timeout = Duration.ofSeconds(host.options.extras["timeout"]?.toLongOrNull() ?: 60)
