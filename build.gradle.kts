@@ -231,6 +231,11 @@ tasks.register<Copy>("copy-dependencies") {
     from(configurations.runtimeClasspath).into(dir)
     from(layout.projectDirectory.file("LICENSE")).into(dir)
     from(layout.projectDirectory.file("THIRDPARTY")).into(dir)
+    if (os.isWindows) {
+        from(layout.projectDirectory.file("src/main/resources/icons/termora_256x256.png")) {
+            rename { "termora-splash.png" }
+        }
+    }
     val jna = libs.jna.asProvider().get()
     val pty4j = libs.pty4j.get()
     val flatlaf = libs.flatlaf.get()
@@ -439,6 +444,10 @@ tasks.register<Exec>("jpackage") {
         }
     }
 
+    if (os.isWindows) {
+        options.add("--enable-native-access=ALL-UNNAMED")
+        options.add("-splash:${'$'}APPDIR/termora-splash.png")
+    }
     val arguments = mutableListOf("${Jvm.current().javaHome}/bin/jpackage")
     arguments.addAll(listOf("--runtime-image", "${buildDir}/jlink"))
     arguments.addAll(listOf("--name", project.name.uppercaseFirstChar()))

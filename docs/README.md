@@ -19,6 +19,7 @@
 | 文档 | 内容说明 |
 | --- | --- |
 | [本地构建与打包](development/build.md) | Windows/macOS/Linux 构建脚本、Gradle 任务、运行与测试要求 |
+| [Windows ZIP 冷启动基线](development/startup-baseline.md) | 启动阶段探针、`Measure-TermoraStartup.ps1` 冷启动采集脚本与静态启动画面 |
 
 ## 其他记录
 

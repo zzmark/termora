@@ -36,7 +36,7 @@
 
 ### 跳过与重新训练
 
-- **跳过 AOT 准备**：设置环境变量 `TERMORA_STARTUP_SKIP_AOT=true` 可直接跳过 `AotCacheManager.prepare()`（用于冷启动基线采样，防止训练重启污染启动样本）。
+- **跳过 AOT 准备**：设置环境变量 `TERMORA_STARTUP_SKIP_AOT=true` 可直接跳过 `AotCacheManager.prepare()`（用于 [Windows ZIP 冷启动基线](../development/startup-baseline.md) 采样，防止训练重启污染启动样本）。
 - **手动触发重训**：退出 Termora 后删除 `$APPDIR/aot/` 目录，并清除主 `.cfg` 中以 `java-options=-Dtermora.aot.`、`-XX:AOT`、`-Xlog:aot=` 开头的行，下次启动即重新训练。
 
 ## 实现与测试

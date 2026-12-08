@@ -10,7 +10,8 @@
 | `src/main/resources/` | 图标、打包模板与 `i18n/messages*.properties` |
 | `src/test/kotlin/`、`src/test/resources/` | JUnit 5 + Kotlin Test 单测及 Testcontainers Dockerfile（如 `sshd/`） |
 | `plugins/` | 保留的自定义插件目录（已移除上游受限许可的 14 个内置插件），接入方式见 [`plugins/README.md`](plugins/README.md) |
-| `docs/` | 文档中心（`README.md`、`fork-diff.md`、`development/`） |
+| `tools/startup/` | Windows ZIP 冷启动测量脚本（`Measure-TermoraStartup.ps1`） |
+| `docs/` | 文档中心（`README.md`、`fork-diff.md`、`features/`、`development/`） |
 | `build.gradle.kts`、`gradle/libs.versions.toml`、`THIRDPARTY`、`VERSION`、`build.ps1`、`build.sh` | Gradle 构建脚本、共享依赖版本、第三方许可清单、构建版本号及各平台打包脚本 |
 
 ## 构建与测试

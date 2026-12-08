@@ -11,6 +11,7 @@
 | 自定义终端主题 | 「设置 → 主题颜色」基于 `Custom Light`/`Custom Dark` 基底复制、重命名、删除、重置与编辑 24 项颜色，修改后热重载生效并联动外观设置 | [自定义终端主题](features/custom-themes.md) |
 | 主机标签页颜色 | 为主机配置预设色与自定义颜色（适配明暗主题叠加），在主机树与标签页右键提供统一入口并实时刷新同主机已打开标签页 | - |
 | 自动 AOT Cache 加速 | 为 Windows ZIP 与 Linux tar.gz 自动探测并维护 JDK 25 AOT Cache 生命周期，异常或创建失败自动熔断回退 | [自动 AOT Cache](features/aot-cache.md) |
+| 启动基线探针与静态启动图 | 提供默认关闭的启动阶段探针（`StartupProbe` / `StartupUiProbe`）、`Measure-TermoraStartup.ps1` 冷启动脚本与 Windows ZIP `-splash` 静态启动画面 | [Windows ZIP 启动基线](development/startup-baseline.md) |
 
 ## 2. 增强与修复
 
