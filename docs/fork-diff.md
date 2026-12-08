@@ -7,6 +7,7 @@
 | 类别 | 说明 | 详细文档 |
 | --- | --- | --- |
 | 主密码与 SSH-Agent 解锁 | 使用 PBKDF2-HMAC-SHA512（210k）或本地 `ssh-agent` 签名派生密钥，AES-256-GCM 整体加密 `DbSecret`；支持两阶段解锁框与免密解锁回退 | [主密码机制](features/master-password.md) |
+| 分栏工作区 | 新增临时分栏容器（支持多种分屏预设、窗格最大化与切换、容器内输入广播，以及跨容器和跨窗口标签拖拽） | - |
 | Windows 内嵌 RDP 客户端 | 基于 .NET Framework WinForms 集成原生 MSTSC ActiveX 宿主（`mstscax`），支持内嵌/外部切换、显示与重定向设置、右键连接信息浮窗与独立全屏窗口 | [RDP 主机设置](features/rdp.md) |
 | macOS 内置 FreeRDP 客户端 | 随包编译打包打补丁的 FreeRDP 3.34.1（`sdl-freerdp`）及非系统动态库，独立窗口运行并支持 VideoToolbox H.264、动态显示、MacAudio 与管道传密 | [RDP 主机设置](features/rdp.md)、[macOS FreeRDP 构建](development/freerdp-macos.md) |
 | RDP 代理与 SSH 跳板机 | Windows（内嵌与外部）及 macOS FreeRDP 均支持 HTTP `CONNECT`、SOCKS5 代理以及单跳/多跳 SSH 跳板机本地 TCP 转发 | [RDP 主机设置](features/rdp.md) |
@@ -21,7 +22,6 @@
 ## 2. 增强与修复
 
 - **SSH Agent 跨平台端点隔离**：`SshAgentConfiguration` 在持久化与解析时隔离 Windows（Pageant 与 `\\.\pipe\...` / `//./pipe/...`）与 macOS/Linux Unix Socket，macOS 不持久化 `SSH_AUTH_SOCK`。
-
 - **鼠标中键关闭标签页**：在终端标签页栏支持点击鼠标中键关闭可关闭标签页。
 - **退出确认条件优化**：关闭最后一个主窗口且当前没有已打开的连接标签页（含远端文件传输页与独立连接窗口）时跳过退出确认。详见 [退出确认](features/exit-confirmation.md)。
 - **主机属性保存更新修改时间**：在 `NewHostDialogV2` 保存已有主机属性时递增 `updateDate`，便于外部同步机制识别属性变更。

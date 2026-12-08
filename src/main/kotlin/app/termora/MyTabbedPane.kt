@@ -6,20 +6,18 @@ import app.termora.actions.SwitchTabAction
 import app.termora.database.DatabaseManager
 import app.termora.keymap.KeyShortcut
 import app.termora.keymap.KeymapManager
+import app.termora.split.TabDragManager
 import com.formdev.flatlaf.extras.components.FlatTabbedPane
 import com.formdev.flatlaf.ui.FlatTabbedPaneUI
 import com.formdev.flatlaf.ui.FlatUIUtils
 import org.apache.commons.lang3.StringUtils
 import java.awt.*
 import java.awt.event.*
-import java.awt.image.BufferedImage
 import java.util.*
 import javax.swing.*
-import kotlin.math.abs
 
 internal class MyTabbedPane : FlatTabbedPane(), Disposable {
 
-    private val dragMouseAdaptor = DragMouseAdaptor()
     private val terminalTabbedManager
         get() = AnActionEvent(this, StringUtils.EMPTY, EventObject(this))
             .getData(DataProviders.TerminalTabbedManager)
@@ -63,8 +61,7 @@ internal class MyTabbedPane : FlatTabbedPane(), Disposable {
     }
 
     private fun initEvents() {
-        addMouseListener(dragMouseAdaptor)
-        addMouseMotionListener(dragMouseAdaptor)
+        TabDragManager.getInstance().installTopTabDrag(this)
 
         val awtEventListener = MyAWTEventListener()
         toolkit.addAWTEventListener(awtEventListener, AWTEvent.KEY_EVENT_MASK or AWTEvent.WINDOW_EVENT_MASK)
@@ -135,200 +132,130 @@ internal class MyTabbedPane : FlatTabbedPane(), Disposable {
         }
     }
 
-    private inner class DragMouseAdaptor : MouseAdapter(), KeyEventDispatcher {
-        private var mousePressedPoint = Point()
-        private var tabIndex = 0 - 1
-        private var cancelled = false
-        private var window: Window? = null
-        private var terminalTab: TerminalTab? = null
-        private var isDragging = false
-        private var lastVisitTabIndex = -1
-        private var releasedPoint = Point()
+    private fun getComponentBoundsInSelf(comp: Component?): Rectangle? {
+        if (comp == null || !comp.isVisible || comp.width <= 0 || comp.height <= 0) return null
+        val parent = comp.parent ?: return null
+        if (!SwingUtilities.isDescendingFrom(comp, this)) return null
+        return SwingUtilities.convertRectangle(parent, comp.bounds, this)
+    }
 
-        override fun mousePressed(e: MouseEvent) {
-            val index = indexAtLocation(e.x, e.y)
-            if (index < 0 || !isTabClosable(index)) {
-                tabIndex = -1
-                mousePressedPoint = Point()
-                return
-            }
-            tabIndex = index
-            mousePressedPoint = e.point
-        }
-
-        override fun mouseDragged(e: MouseEvent) {
-            // 如果正在拖拽中，那么修改 Window 的位置
-            if (isDragging) {
-                window?.location = e.locationOnScreen
-                lastVisitTabIndex = indexAtLocation(e.x, e.y)
-            } else if (tabIndex >= 0) { // 这里之所以判断是确保在 mousePressed 时已经确定了 Tab
-                // 有的时候会太灵敏，这里容错一下
-                val diff = 5
-                if (abs(mousePressedPoint.y - e.y) >= diff || abs(mousePressedPoint.x - e.x) >= diff) {
-                    startDrag(e)
-                }
+    internal fun getTabBarBoundsOnScreen(): Rectangle? {
+        if (!isShowing || width <= 0 || height <= 0) return null
+        val origin = runCatching { locationOnScreen }.getOrNull() ?: return null
+        var bottom = 0
+        for (i in 0 until tabCount) {
+            val bounds = runCatching { getBoundsAt(i) }.getOrNull() ?: continue
+            if (bounds.width > 0 && bounds.height > 0) {
+                bottom = bounds.y + bounds.height
+                break
             }
         }
+        if (bottom <= 0) {
+            val topInset = tabAreaInsets?.top ?: 0
+            val fallbackHeight = maxOf(tabHeight, UIManager.getInt("TabbedPane.tabHeight"), 28)
+            bottom = topInset + fallbackHeight
+        }
+        bottom = bottom.coerceAtMost(height)
+        if (bottom <= 0) return null
+        return Rectangle(origin.x, origin.y, width, bottom)
+    }
 
-        private fun startDrag(e: MouseEvent) {
-            if (isDragging) return
-            val terminalTabbedManager = terminalTabbedManager ?: return
-            val window = JDialog(owner).also { this.window = it }
-            window.isUndecorated = true
-            val image = createTabImage(tabIndex)
-            window.size = Dimension(image.width, image.height)
-            window.add(JLabel(ImageIcon(image)))
-            window.location = e.locationOnScreen
-            window.addWindowListener(object : WindowAdapter() {
-                override fun windowClosed(e: WindowEvent) {
-                    KeyboardFocusManager.getCurrentKeyboardFocusManager()
-                        .removeKeyEventDispatcher(this@DragMouseAdaptor)
-                }
+    internal fun getTabBoundsOnScreen(index: Int): Rectangle? {
+        if (!isShowing || index !in 0 until tabCount) return null
+        val origin = runCatching { locationOnScreen }.getOrNull() ?: return null
+        val bounds = runCatching { getBoundsAt(index) }.getOrNull() ?: return null
+        if (bounds.width <= 0 || bounds.height <= 0) return null
 
-                override fun windowOpened(e: WindowEvent) {
-                    KeyboardFocusManager.getCurrentKeyboardFocusManager()
-                        .addKeyEventDispatcher(this@DragMouseAdaptor)
-                }
-            })
+        val minX = getComponentBoundsInSelf(leadingComponent)?.let { it.x + it.width } ?: 0
+        val maxX = getComponentBoundsInSelf(trailingComponent)?.x ?: width
+        val visibleRect = Rectangle(minX, 0, (maxX - minX).coerceAtLeast(0), height)
+        val clipped = bounds.intersection(visibleRect)
+        if (clipped.width <= 0 || clipped.height <= 0) return null
+        return Rectangle(origin.x + clipped.x, origin.y + clipped.y, clipped.width, clipped.height)
+    }
 
-            // 暂时关闭 Tab
-            terminalTabbedManager.closeTerminalTab(terminalTabbedManager.getTerminalTabs()[tabIndex].also {
-                terminalTab = it
-            }, false)
+    internal fun indexAtScreenLocation(screenPoint: Point): Int {
+        if (!isShowing || tabCount <= 0) return -1
+        val localPoint = Point(screenPoint)
+        try {
+            SwingUtilities.convertPointFromScreen(localPoint, this)
+        } catch (_: IllegalComponentStateException) {
+            return -1
+        }
+        if (localPoint.x < 0 || localPoint.y < 0 || localPoint.x >= width || localPoint.y >= height) {
+            return -1
+        }
+        val trailingBounds = getComponentBoundsInSelf(trailingComponent)
+        if (trailingBounds != null && trailingBounds.contains(localPoint)) {
+            return -1
+        }
+        val leadingBounds = getComponentBoundsInSelf(leadingComponent)
+        if (leadingBounds != null && leadingBounds.contains(localPoint)) {
+            return -1
+        }
+        val index = try {
+            indexAtLocation(localPoint.x, localPoint.y)
+        } catch (_: Exception) {
+            -1
+        }
+        if (index !in 0 until tabCount) return -1
+        val bounds = runCatching { getBoundsAt(index) }.getOrNull() ?: return -1
+        return if (bounds.contains(localPoint)) index else -1
+    }
 
-            window.isVisible = true
+    internal fun computeInsertIndex(screenPoint: Point): Pair<Int, Rectangle?> {
+        if (!isShowing) return 0 to null
+        val origin = runCatching { locationOnScreen }.getOrNull() ?: return 0 to null
+        val localPoint = Point(screenPoint.x - origin.x, screenPoint.y - origin.y)
+        val minIndex = if (tabCount > 0 && !isTabClosable(0)) 1 else 0
+        val minX = getComponentBoundsInSelf(leadingComponent)?.let { it.x + it.width }
+            ?: (tabAreaInsets?.left ?: 0)
+        val maxX = maxOf(
+            minX,
+            getComponentBoundsInSelf(trailingComponent)?.x?.minus(2) ?: (width - 2),
+        )
 
-            isDragging = true
-            cancelled = false
+        if (tabCount == 0) {
+            val topY = (tabAreaInsets?.top ?: 0) + 3
+            val h = (maxOf(tabHeight, UIManager.getInt("TabbedPane.tabHeight"), 24) - 6).coerceAtLeast(12)
+            return 0 to Rectangle(origin.x + minX, origin.y + topY, 2, h)
         }
 
-        private fun stopDrag() {
-            if (!isDragging) {
-                return
+        var insertIndex = minIndex
+        var indicatorX: Int? = null
+        var indicatorY = (tabAreaInsets?.top ?: 0) + 3
+        var indicatorH = (maxOf(tabHeight, UIManager.getInt("TabbedPane.tabHeight"), 24) - 6).coerceAtLeast(12)
+        var capturedVertical = false
+        var lastBounds: Rectangle? = null
+        var found = false
+
+        for (i in 0 until tabCount) {
+            val bounds = runCatching { getBoundsAt(i) }.getOrNull()
+            if (bounds == null || bounds.width <= 0 || bounds.height <= 0) continue
+            if (!capturedVertical) {
+                capturedVertical = true
+                indicatorY = bounds.y + 3
+                indicatorH = (bounds.height - 6).coerceAtLeast(12)
             }
+            lastBounds = bounds
+            if (i < minIndex) continue
 
-            // 如果是取消，那么不需要移动到其它窗口
-            val c = if (cancelled) owner else getTopMostWindowUnderMouse()
-
-            // 如果等于 null 表示在空地方释放，那么单独一个窗口
-            if (c == null) {
-                val window = TermoraFrameManager.getInstance().createWindow()
-                dragToAnotherWindow(owner, window)
-                window.location = releasedPoint
-                window.isVisible = true
-            } else if (c != owner && c is TermoraFrame) { // 如果在某个窗口内释放，那么就移动到某个窗口内
-                dragToAnotherWindow(owner, c)
-            } else {
-                val tab = this.terminalTab
-                val terminalTabbedManager = terminalTabbedManager
-                if (tab != null && terminalTabbedManager != null) {
-                    moveTab(
-                        terminalTabbedManager,
-                        tab,
-                        lastVisitTabIndex
-                    )
-                }
-            }
-
-            // reset
-            window?.dispose()
-            isDragging = false
-            tabIndex = -1
-            cancelled = false
-            lastVisitTabIndex = -1
-        }
-
-        override fun mouseReleased(e: MouseEvent) {
-            releasedPoint = e.point
-            stopDrag()
-        }
-
-        private fun createTabImage(index: Int): BufferedImage {
-            val tabBounds = getBoundsAt(index)
-            val image = BufferedImage(tabBounds.width, tabBounds.height, BufferedImage.TYPE_INT_ARGB)
-            val g2 = image.createGraphics()
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
-            g2.translate(-tabBounds.x, -tabBounds.y)
-            paint(g2)
-            g2.dispose()
-            return image
-        }
-
-        override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-            if (e.keyCode == KeyEvent.VK_ESCAPE) {
-                cancelled = true
-                stopDrag()
-                return true
-            }
-            return false
-        }
-
-        private fun getTopMostWindowUnderMouse(): Window? {
-            val mouseLocation = MouseInfo.getPointerInfo().location
-            val owner = owner
-            if (owner.isVisible && owner.bounds.contains(mouseLocation)) {
-                return owner
-            }
-
-            val windows = Window.getWindows()
-            // 倒序遍历，最上层的窗口优先匹配
-            for (i in windows.indices.reversed()) {
-                val window = windows[i]
-                if (window !is TermoraFrame) {
-                    continue
-                }
-                if (window.isVisible && window.bounds.contains(mouseLocation)) {
-                    val topComponent = SwingUtilities.getDeepestComponentAt(
-                        window,
-                        mouseLocation.x - window.x, mouseLocation.y - window.y
-                    )
-                    if (topComponent != null) {
-                        return SwingUtilities.getWindowAncestor(topComponent)
-                    }
-                }
-            }
-            return null
-        }
-
-
-        private fun dragToAnotherWindow(oldFrame: TermoraFrame, frame: TermoraFrame) {
-            val tab = this.terminalTab ?: return
-            val tabbedManager = frame.getData(DataProviders.TerminalTabbed) ?: return
-            val tabbedPane = frame.getData(DataProviders.TabbedPane) ?: return
-            val location = Point(MouseInfo.getPointerInfo().location)
-            SwingUtilities.convertPointFromScreen(location, tabbedPane)
-            val index = tabbedPane.indexAtLocation(location.x, location.y)
-
-
-            moveTab(
-                tabbedManager,
-                tab,
-                index
-            )
-
-            if (frame.hasFocus()) {
-                return
-            }
-
-            SwingUtilities.invokeLater {
-                frame.requestFocus()
-                tabbedPane.selectedComponent?.requestFocusInWindow()
+            val midX = bounds.x + bounds.width / 2
+            if (localPoint.x < midX) {
+                insertIndex = i
+                indicatorX = bounds.x
+                found = true
+                break
             }
         }
 
-        private fun moveTab(terminalTabbedManager: TerminalTabbedManager, tab: TerminalTab, lastVisitTabIndex: Int) {
-            // 如果是手动取消
-            if (cancelled) {
-                terminalTabbedManager.addTerminalTab(tabIndex, tab)
-            } else if (lastVisitTabIndex > 0) {
-                terminalTabbedManager.addTerminalTab(lastVisitTabIndex, tab)
-            } else if (lastVisitTabIndex == 0) {
-                terminalTabbedManager.addTerminalTab(1, tab)
-            } else {
-                terminalTabbedManager.addTerminalTab(tab)
-            }
+        if (!found) {
+            insertIndex = tabCount.coerceAtLeast(minIndex)
+            indicatorX = lastBounds?.let { it.x + it.width } ?: minX
         }
+
+        val clampedX = (indicatorX ?: minX).coerceIn(minX.coerceAtMost(maxX), maxOf(minX, maxX))
+        return insertIndex to Rectangle(origin.x + clampedX - 1, origin.y + indicatorY, 2, indicatorH)
     }
 
     private inner class MyMyTabbedPaneUI : FlatTabbedPaneUI() {

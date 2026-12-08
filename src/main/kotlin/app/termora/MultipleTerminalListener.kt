@@ -4,6 +4,7 @@ package app.termora
 import app.termora.actions.AnActionEvent
 import app.termora.actions.DataProviders
 import app.termora.actions.MultipleAction
+import app.termora.split.SplitContainerTab
 import app.termora.terminal.Terminal
 import app.termora.terminal.TerminalColor
 import app.termora.terminal.TextStyle
@@ -25,9 +26,11 @@ class MultipleTerminalListener : TerminalPaintListener {
         terminalDisplay: TerminalDisplay,
         terminal: Terminal
     ) {
-        val windowScope = AnActionEvent(terminalPanel, StringUtils.EMPTY, EventObject(terminalPanel))
-            .getData(DataProviders.WindowScope) ?: return
-        if (MultipleAction.getInstance().isSelected(windowScope).not()) return
+        val evt = AnActionEvent(terminalPanel, StringUtils.EMPTY, EventObject(terminalPanel))
+        val windowScope = evt.getData(DataProviders.WindowScope)
+        val windowBroadcast = windowScope != null && MultipleAction.getInstance().isSelected(windowScope)
+        val containerBroadcast = evt.getData(SplitContainerTab.SplitContainerKey)?.broadcastEnabled == true
+        if (!windowBroadcast && !containerBroadcast) return
 
         val oldFont = g.font
         val colorPalette = terminal.getTerminalModel().getColorPalette()

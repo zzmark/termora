@@ -17,13 +17,19 @@ import java.util.*
 import javax.swing.Icon
 
 abstract class HostTerminalTab(
-    val windowScope: WindowScope,
+    windowScope: WindowScope,
     val host: Host,
     protected val terminal: Terminal = TerminalFactory.getInstance().createTerminal()
 ) : PropertyTerminalTab(), DataProvider {
     companion object {
         val Host = DataKey(app.termora.Host::class)
     }
+
+    private val initialWindowScope = windowScope
+
+    val windowScope: WindowScope
+        get() = AnActionEvent(getJComponent(), StringUtils.EMPTY, EventObject(getJComponent()))
+            .getData(DataProviders.WindowScope) ?: initialWindowScope
 
 
     protected val terminalTabbedManager

@@ -1003,7 +1003,7 @@ class SettingsOptionsPane : OptionsPane() {
                         val manager = evt.getData(DataProviders.TerminalTabbedManager) ?: continue
 
                         if (sftp.pinTab) {
-                            if (manager.getTerminalTabs().none { it is TransportTerminalTab }) {
+                            if (manager.getAllTerminalTabs().none { it is TransportTerminalTab }) {
                                 manager.addTerminalTab(1, TransportTerminalTab(), false)
                             }
                         }

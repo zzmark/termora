@@ -4,6 +4,7 @@ import app.termora.actions.AnActionEvent
 import app.termora.actions.DataProviders
 import app.termora.actions.MultipleAction
 import app.termora.highlight.KeywordHighlightPaintListener
+import app.termora.split.SplitContainerTab
 import app.termora.terminal.DataKey
 import app.termora.terminal.PtyConnector
 import app.termora.terminal.Terminal
@@ -137,30 +138,30 @@ class TerminalPanelFactory : Disposable {
             }
 
             val windowScope = evt.getData(DataProviders.WindowScope)
-            if (windowScope == null) {
-                send(request)
+            if (windowScope != null && MultipleAction.getInstance().isSelected(windowScope)) {
+                val terminalTabbedManager = evt.getData(DataProviders.TerminalTabbedManager)
+                if (terminalTabbedManager != null) {
+                    broadcastTo(terminalTabbedManager.getAllTerminalTabs(), request)
+                    return
+                }
+            }
+
+            val container = evt.getData(SplitContainerTab.SplitContainerKey)
+            if (container != null && container.broadcastEnabled) {
+                broadcastTo(container.getTabs(), request)
                 return
             }
 
-            val multipleAction = MultipleAction.getInstance()
-            if (multipleAction.isSelected(windowScope).not()) {
-                send(request)
-                return
-            }
+            send(request)
+        }
 
-            val terminalTabbedManager = evt.getData(DataProviders.TerminalTabbedManager)
-            if (terminalTabbedManager == null) {
-                send(request)
-                return
-            }
-
-            for (tab in terminalTabbedManager.getTerminalTabs()) {
+        private fun broadcastTo(tabs: Iterable<TerminalTab>, request: TerminalWriter.WriteRequest) {
+            for (tab in tabs) {
                 val writer = tab.getData(DataProviders.TerminalWriter) ?: continue
                 if (writer is MyTerminalWriter) {
                     writer.send(request)
                 }
             }
-
         }
 
         private fun send(request: TerminalWriter.WriteRequest) {

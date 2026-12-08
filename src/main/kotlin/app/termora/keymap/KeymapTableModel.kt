@@ -1,5 +1,6 @@
 package app.termora.keymap
 
+import app.termora.Actions
 import app.termora.I18n
 import app.termora.actions.*
 import app.termora.findeverywhere.FindEverywhereAction
@@ -33,6 +34,10 @@ class KeymapTableModel : DefaultTableModel() {
             TerminalClearScreenAction.CLEAR_SCREEN,
             SFTPCommandAction.SFTP_COMMAND,
             SwitchTabAction.SWITCH_TAB,
+            Actions.SPLIT_RIGHT,
+            Actions.SPLIT_DOWN,
+            Actions.SPLIT_TOGGLE_MAXIMIZE,
+            Actions.SPLIT_SWITCH_PANE,
         )) {
             val action = actionManager.getAction(id) ?: continue
             super.addRow(arrayOf(action))

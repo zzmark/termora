@@ -1,5 +1,6 @@
 package app.termora.keymap
 
+import app.termora.Actions
 import app.termora.actions.*
 import app.termora.findeverywhere.FindEverywhereAction
 import java.awt.event.InputEvent
@@ -80,6 +81,30 @@ class KeymapImpl(private val menuShortcutKeyMaskEx: Int) : Keymap("Keymap", null
         addShortcut(
             SFTPCommandAction.SFTP_COMMAND,
             KeyShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_P, menuShortcutKeyMaskEx or InputEvent.SHIFT_DOWN_MASK))
+        )
+
+        // Command + Shift + D
+        addShortcut(
+            Actions.SPLIT_RIGHT,
+            KeyShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_D, menuShortcutKeyMaskEx or InputEvent.SHIFT_DOWN_MASK))
+        )
+
+        // Command + Shift + E
+        addShortcut(
+            Actions.SPLIT_DOWN,
+            KeyShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_E, menuShortcutKeyMaskEx or InputEvent.SHIFT_DOWN_MASK))
+        )
+
+        // Command + Shift + Z
+        addShortcut(
+            Actions.SPLIT_TOGGLE_MAXIMIZE,
+            KeyShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuShortcutKeyMaskEx or InputEvent.SHIFT_DOWN_MASK))
+        )
+
+        // Command + Shift + O
+        addShortcut(
+            Actions.SPLIT_SWITCH_PANE,
+            KeyShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_O, menuShortcutKeyMaskEx or InputEvent.SHIFT_DOWN_MASK))
         )
 
 

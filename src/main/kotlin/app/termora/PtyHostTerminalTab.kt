@@ -182,12 +182,11 @@ abstract class PtyHostTerminalTab(
 
     override fun reconnect() {
         val manager = terminalTabbedManager ?: return
-        val index = manager.indexOfTerminalTab(this)
-        if (index < 0) return
-
         val tab = createReconnectTerminalTab()
-        manager.addTerminalTab(index, tab, true)
-        manager.closeTerminalTab(this, disposable = true, reconnect = true)
+        if (!manager.replaceTerminalTab(this, tab)) {
+            Disposer.dispose(tab)
+            return
+        }
 
         if (tab is HostTerminalTab) {
             tab.start()

@@ -13,7 +13,7 @@ class TransferAnAction : AnAction(I18n.getString("termora.transport.sftp"), Icon
         val terminalTabbedManager = evt.getData(DataProviders.TerminalTabbedManager) ?: return
 
         var sftpTab: TransportTerminalTab? = null
-        for (tab in terminalTabbedManager.getTerminalTabs()) {
+        for (tab in terminalTabbedManager.getAllTerminalTabs()) {
             if (tab is TransportTerminalTab) {
                 sftpTab = tab
                 break
@@ -29,7 +29,7 @@ class TransferAnAction : AnAction(I18n.getString("termora.transport.sftp"), Icon
         var host = if (evt is TransferActionEvent) evt.host else null
 
         if (host == null) {
-            val tab = terminalTabbedManager.getSelectedTerminalTab()
+            val tab = terminalTabbedManager.getActiveTerminalTab()
             // 如果当前选中的是 Host 主机
             if (tab is HostTerminalTab) {
                 if (TransferProtocolProvider.valueOf(tab.host.protocol) != null) {

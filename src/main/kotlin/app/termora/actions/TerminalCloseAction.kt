@@ -14,7 +14,7 @@ class TerminalCloseAction : AnAction() {
 
     override fun actionPerformed(evt: AnActionEvent) {
         val terminalTabbedManager = evt.getData(DataProviders.TerminalTabbedManager) ?: return
-        terminalTabbedManager.getSelectedTerminalTab()?.let {
+        terminalTabbedManager.getActiveTerminalTab()?.let {
             terminalTabbedManager.closeTerminalTab(it)
             evt.consume()
         }

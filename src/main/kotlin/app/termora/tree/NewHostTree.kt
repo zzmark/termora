@@ -6,6 +6,7 @@ import app.termora.account.AccountManager
 import app.termora.account.TeamRole
 import app.termora.actions.AnAction
 import app.termora.actions.AnActionEvent
+import app.termora.actions.DataProviders
 import app.termora.actions.OpenHostAction
 import app.termora.database.DatabaseChangedExtension
 import app.termora.database.DatabaseManager
@@ -13,6 +14,8 @@ import app.termora.plugin.ExtensionManager
 import app.termora.plugin.internal.sftppty.SFTPPtyProtocolProvider
 import app.termora.plugin.internal.ssh.SSHProtocolProvider
 import app.termora.protocol.TransferProtocolProvider
+import app.termora.split.SplitContainerTab
+import app.termora.split.SplitPreset
 import app.termora.tag.TagDialog
 import app.termora.tag.TagManager
 import app.termora.tag.TagSimpleTreeCellRendererExtension
@@ -335,6 +338,9 @@ class NewHostTree : SimpleTree(), Disposable {
         val openWithSFTP = openWith.add(sftpText)
         val openWithSFTPCommand = openWith.add(I18n.getString("termora.tabbed.contextmenu.sftp-command"))
         val openInNewWindow = popupMenu.add(I18n.getString("termora.welcome.contextmenu.open-in-new-window"))
+        val openSplitRight = popupMenu.add(I18n.getString("termora.split.open-split-right"))
+        val openSplitDown = popupMenu.add(I18n.getString("termora.split.open-split-down"))
+        val openInWorkspace = popupMenu.add(I18n.getString("termora.split.open-in-workspace"))
         popupMenu.addSeparator()
         val copy = popupMenu.add(I18n.getString("termora.welcome.contextmenu.copy"))
         val remove = popupMenu.add(I18n.getString("termora.welcome.contextmenu.remove"))
@@ -379,6 +385,9 @@ class NewHostTree : SimpleTree(), Disposable {
         windTermMenu.addActionListener { importHosts(lastNode, ImportType.WindTerm) }
         open.addActionListener { openHosts(it, false) }
         openInNewWindow.addActionListener { openHosts(it, true) }
+        openSplitRight.addActionListener { openHostsInSplit(it, OpenHostTarget.SplitRight) }
+        openSplitDown.addActionListener { openHostsInSplit(it, OpenHostTarget.SplitDown) }
+        openInWorkspace.addActionListener { openHostsInWorkspace(it) }
         openWithSFTP.addActionListener { openWithSFTP(it) }
         openWithSFTPCommand.addActionListener { openWithSFTPCommand(it) }
         newFolder.addActionListener {
@@ -483,6 +492,10 @@ class NewHostTree : SimpleTree(), Disposable {
         openWithSFTP.isEnabled = fullNodes.map { it.host }.any { TransferProtocolProvider.valueOf(it.protocol) != null }
         openWithSFTPCommand.isEnabled = fullNodes.map { it.host }.any { it.protocol == SSHProtocolProvider.PROTOCOL }
         openWith.isEnabled = openWith.menuComponents.any { it is JMenuItem && it.isEnabled }
+        val hasSelectedHost = nodes.any { it.isFolder.not() }
+        openSplitRight.isEnabled = hasSelectedHost
+        openSplitDown.isEnabled = hasSelectedHost
+        openInWorkspace.isEnabled = hasSelectedHost
 
 
         for (tag in tags) {
@@ -660,6 +673,67 @@ class NewHostTree : SimpleTree(), Disposable {
             TermoraFrameManager.getInstance().createWindow().apply { isVisible = true }
         else evt.source
         nodes.map { it.host }.forEach { openHostAction.actionPerformed(OpenHostActionEvent(source, it, evt)) }
+    }
+
+    private fun openHostsInSplit(evt: EventObject, target: OpenHostTarget) {
+        assertEventDispatchThread()
+        val hosts = getSelectionSimpleTreeNodes(true).filter { it.isFolder.not() }.map { it.host }
+        if (hosts.isEmpty()) return
+        val source = if (evt.source is JMenuItem) this else evt.source
+        hosts.forEach {
+            openHostAction.actionPerformed(OpenHostActionEvent(source, it, evt, target = target))
+        }
+    }
+
+    private fun openHostsInWorkspace(evt: EventObject) {
+        assertEventDispatchThread()
+        val hosts = getSelectionSimpleTreeNodes(true).filter { it.isFolder.not() }.map { it.host }
+        if (hosts.isEmpty()) return
+        val source = if (evt.source is JMenuItem) this else evt.source
+
+        if (hosts.size == 1) {
+            openHostAction.actionPerformed(
+                OpenHostActionEvent(source, hosts.first(), evt, target = OpenHostTarget.Workspace)
+            )
+            return
+        }
+
+        val tabbed = AnActionEvent(this, StringUtils.EMPTY, EventObject(this)).getData(DataProviders.TerminalTabbed)
+        val selected = tabbed?.getSelectedTerminalTab() as? SplitContainerTab
+        val createdNew = selected == null || !selected.isEmpty()
+        val targetContainer = if (selected != null && selected.isEmpty()) {
+            selected
+        } else {
+            tabbed?.createWorkspaceTab(selected = true)
+        }
+
+        hosts.forEach {
+            openHostAction.actionPerformed(
+                OpenHostActionEvent(
+                    source,
+                    it,
+                    evt,
+                    target = OpenHostTarget.Workspace,
+                    targetContainer = targetContainer,
+                )
+            )
+        }
+
+        if (targetContainer != null) {
+            if (createdNew && targetContainer.isEmpty()) {
+                tabbed?.closeTerminalTab(targetContainer, disposable = true, reconnect = true)
+                return
+            }
+            val preset = when (targetContainer.paneCount()) {
+                2 -> SplitPreset.TwoColumns
+                3 -> SplitPreset.ThreeColumns
+                in 4..Int.MAX_VALUE -> SplitPreset.Grid2x2
+                else -> null
+            }
+            if (preset != null) {
+                targetContainer.applyPreset(preset)
+            }
+        }
     }
 
     private fun openWithSFTP(evt: EventObject) {

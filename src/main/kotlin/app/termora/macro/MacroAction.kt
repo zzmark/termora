@@ -97,7 +97,7 @@ class MacroAction : AnAction(I18n.getString("termora.macro"), Icons.rec) {
     fun runMacro(windowScope: WindowScope, macro: Macro) {
         val terminalTabbedManager = windowScope.get(TerminalTabbedManager::class)
 
-        val tab = terminalTabbedManager.getSelectedTerminalTab() ?: return
+        val tab = terminalTabbedManager.getActiveTerminalTab() ?: return
         if (tab !is PtyHostTerminalTab) {
             return
         }

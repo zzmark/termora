@@ -7,6 +7,11 @@ import app.termora.highlight.KeywordHighlightAction
 import app.termora.keymgr.KeyManagerAction
 import app.termora.macro.MacroAction
 import app.termora.snippet.SnippetAction
+import app.termora.split.NewWorkspaceAction
+import app.termora.split.SplitDownAction
+import app.termora.split.SplitRightAction
+import app.termora.split.SplitSwitchPaneAction
+import app.termora.split.SplitToggleMaximizeAction
 import app.termora.tlog.TerminalLoggerAction
 import app.termora.transfer.TransferAnAction
 import javax.swing.Action
@@ -58,6 +63,12 @@ class ActionManager : org.jdesktop.swingx.action.ActionManager() {
         addAction(TerminalZoomInAction.ZOOM_IN, TerminalZoomInAction())
         addAction(TerminalZoomOutAction.ZOOM_OUT, TerminalZoomOutAction())
         addAction(TerminalZoomResetAction.ZOOM_RESET, TerminalZoomResetAction())
+
+        addAction(Actions.NEW_WORKSPACE, NewWorkspaceAction())
+        addAction(Actions.SPLIT_RIGHT, SplitRightAction())
+        addAction(Actions.SPLIT_DOWN, SplitDownAction())
+        addAction(Actions.SPLIT_TOGGLE_MAXIMIZE, SplitToggleMaximizeAction())
+        addAction(Actions.SPLIT_SWITCH_PANE, SplitSwitchPaneAction())
     }
 
     override fun addAction(action: Action): Action {

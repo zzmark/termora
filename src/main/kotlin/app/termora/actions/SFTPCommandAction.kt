@@ -22,7 +22,7 @@ class SFTPCommandAction : AnAction() {
     override fun actionPerformed(evt: AnActionEvent) {
         val actionManager = ActionManager.getInstance().getAction(OpenHostAction.OPEN_HOST) ?: return
         val terminalTabbedManager = evt.getData(DataProviders.TerminalTabbedManager) ?: return
-        val tab = terminalTabbedManager.getSelectedTerminalTab() as? HostTerminalTab ?: return
+        val tab = terminalTabbedManager.getActiveTerminalTab() as? HostTerminalTab ?: return
         val host = tab.host
         if (!(host.protocol == SSHProtocolProvider.PROTOCOL || host.protocol == SFTPPtyProtocolProvider.PROTOCOL)) return
         actionManager.actionPerformed(OpenHostActionEvent(evt.source, host.copy(protocol = SFTPPtyProtocolProvider.PROTOCOL), evt))

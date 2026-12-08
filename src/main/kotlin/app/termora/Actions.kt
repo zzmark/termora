@@ -28,4 +28,29 @@ object Actions {
      */
     const val SFTP = "SFTPAction"
 
+    /**
+     * 新建分屏工作区
+     */
+    const val NEW_WORKSPACE = "NewWorkspaceAction"
+
+    /**
+     * 向右分屏
+     */
+    const val SPLIT_RIGHT = "SplitRightAction"
+
+    /**
+     * 向下分屏
+     */
+    const val SPLIT_DOWN = "SplitDownAction"
+
+    /**
+     * 切换最大化分屏窗格
+     */
+    const val SPLIT_TOGGLE_MAXIMIZE = "SplitToggleMaximizeAction"
+
+    /**
+     * 切换分屏窗格焦点
+     */
+    const val SPLIT_SWITCH_PANE = "SplitSwitchPaneAction"
+
 }

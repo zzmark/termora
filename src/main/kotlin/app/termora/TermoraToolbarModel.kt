@@ -38,6 +38,7 @@ internal class TermoraToolbarModel private constructor() {
             ToolBarAction(Actions.KEY_MANAGER, true),
             ToolBarAction(MultipleAction.MULTIPLE, true),
             ToolBarAction(FindEverywhereAction.FIND_EVERYWHERE, true),
+            ToolBarAction(Actions.NEW_WORKSPACE, true),
             ToolBarAction(SettingsAction.SETTING, true),
         )
     }

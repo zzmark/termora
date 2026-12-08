@@ -15,6 +15,7 @@
 ### 新功能
 
 - **支持主密码**：支持主密码和本地 `ssh-agent` 免密签名解锁，[详见文档](docs/features/master-password.md)。
+- **分栏工作区**：支持临时分栏容器（多布局分屏、窗格最大化/切换、容器内广播输入及跨容器/跨窗口拖拽）。
 - **Windows 内嵌 RDP 客户端**：集成原生 MSTSC ActiveX 宿主，支持显示设置、连接信息浮窗与独立全屏窗口，[详见文档](docs/features/rdp.md)。
 - **macOS 内置 FreeRDP 客户端**：随包集成 FreeRDP SDL3 客户端，独立窗口打开远程桌面，无需另装 Windows App，[详见文档](docs/features/rdp.md)。
 - **RDP 代理与 SSH 跳板机**：Windows 与 macOS 均支持 HTTP、SOCKS5 代理和 SSH 跳板机转发 RDP 连接，[详见文档](docs/features/rdp.md)。
@@ -29,7 +30,6 @@
 ### 修复与删减
 
 - **macOS 渲染与弹窗修复**：禁用 Metal 渲染规避窗口假死，主密码解锁弹窗关闭后及时释放原生资源。
-
 - **Windows 安装包与官方渠道**：停用 Inno Setup `.exe` 安装包，Windows 仅产出便携版 ZIP；上游 Homebrew / WinGet / Microsoft Store / Releases 渠道不适用于本分支。
 - **移除上游受限许可插件**：删除上游 `plugins/LICENSE`（禁止修改与再分发）约束的 14 个内置插件源码与默认打包任务，保留 `plugins/` 目录用于后续自研插件。
 - **去上游遥测、云账号与更新改指**：移除 Mixpanel 埋点上报及上游云端账号登录/同步后台，自动更新改指向本仓库。

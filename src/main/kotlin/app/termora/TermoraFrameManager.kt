@@ -4,6 +4,7 @@ import app.termora.actions.DataProviders
 import app.termora.database.DatabaseManager
 import app.termora.plugin.ExtensionManager
 import app.termora.plugin.internal.rdp.FreeRDPClient
+import app.termora.split.SplitContainerTab
 import app.termora.tlog.LogViewerTerminalTab
 import app.termora.transfer.TransportTerminalTab
 import com.formdev.flatlaf.ui.FlatNativeWindowsLibrary
@@ -46,6 +47,7 @@ class TermoraFrameManager : Disposable {
                 is LogViewerTerminalTab -> false
                 is HostTerminalTab -> true
                 is TransportTerminalTab -> it.hasOpenConnectionTabs()
+                is SplitContainerTab -> hasOpenConnectionTabs(it.getTabs())
                 else -> false
             }
         }

@@ -5,6 +5,9 @@ interface TerminalTabbedManager {
     fun addTerminalTab(index: Int, tab: TerminalTab, selected: Boolean = true)
     fun getSelectedTerminalTab(): TerminalTab?
     fun getTerminalTabs(): List<TerminalTab>
+    fun getActiveTerminalTab(): TerminalTab? = getSelectedTerminalTab()
+    fun getAllTerminalTabs(): List<TerminalTab> = getTerminalTabs()
+    fun replaceTerminalTab(oldTab: TerminalTab, newTab: TerminalTab): Boolean = false
     fun setSelectedTerminalTab(tab: TerminalTab)
     fun closeTerminalTab(tab: TerminalTab, disposable: Boolean = true, reconnect: Boolean = false)
     fun refreshTerminalTabs()
