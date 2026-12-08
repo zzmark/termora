@@ -81,9 +81,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-gradle-
 
-      - name: Install create-dmg
+      - name: Install native build dependencies
         shell: bash
-        run: brew install create-dmg
+        run: brew install create-dmg cmake ninja pkgconf sdl3 sdl3_ttf openssl@3
+
+      - name: Build bundled FreeRDP SDL3 client
+        shell: bash
+        run: ./gradlew :buildFreeRdpMacos
 
       - name: Compile
         shell: bash
@@ -91,7 +95,7 @@ jobs:
 
       - name: JLink
         shell: bash
-        run: ./gradlew :jar :copy-dependencies :plugins:migration:build :jlink
+        run: ./gradlew :jar :copy-dependencies :jlink
 
       - name: Package
         shell: bash

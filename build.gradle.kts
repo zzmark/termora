@@ -116,7 +116,6 @@ dependencies {
     api(libs.jnafilechooser)
 
     api(libs.colorpicker)
-    api(libs.mixpanel)
     api(libs.ini4j)
     api(libs.restart4j)
     api(libs.exposed.core)
@@ -165,7 +164,7 @@ publishing {
             pom {
                 name = project.name
                 description = "Termora is a terminal emulator and SSH client for Windows, macOS and Linux"
-                url = "https://github.com/TermoraDev/termora"
+                url = "https://github.com/zzmark/termora"
 
                 licenses {
                     license {
@@ -179,10 +178,14 @@ publishing {
                         name = "hstyi"
                         url = "https://github.com/hstyi"
                     }
+                    developer {
+                        name = "zzmark"
+                        url = "https://github.com/zzmark"
+                    }
                 }
 
                 scm {
-                    url = "https://github.com/TermoraDev/termora"
+                    url = "https://github.com/zzmark/termora"
                 }
             }
         }
@@ -190,6 +193,13 @@ publishing {
 }
 
 tasks.processResources {
+    from(layout.projectDirectory.file("LICENSE")) {
+        into("app/termora/notices")
+    }
+    from(layout.projectDirectory.file("THIRDPARTY")) {
+        into("app/termora/notices")
+    }
+
     val betaVersion = project.version.toString().substringAfterLast('.')
     filesMatching("**/AppxManifest.xml") {
         filter<ReplaceTokens>(
@@ -208,10 +218,17 @@ tasks.test {
     useJUnitPlatform()
 }
 
+tasks.jar {
+    destinationDirectory.set(layout.buildDirectory.dir("main-jar"))
+}
+
 @Suppress("CascadeIf")
 tasks.register<Copy>("copy-dependencies") {
     val dir = layout.buildDirectory.dir("libs")
+    from(tasks.jar)
     from(configurations.runtimeClasspath).into(dir)
+    from(layout.projectDirectory.file("LICENSE")).into(dir)
+    from(layout.projectDirectory.file("THIRDPARTY")).into(dir)
     val jna = libs.jna.asProvider().get()
     val pty4j = libs.pty4j.get()
     val flatlaf = libs.flatlaf.get()
@@ -417,14 +434,13 @@ tasks.register<Exec>("jpackage") {
     arguments.addAll(listOf("--temp", "$buildDir/jpackage"))
     arguments.addAll(listOf("--dest", "$buildDir/distributions"))
     arguments.addAll(listOf("--java-options", options.joinToString(StringUtils.SPACE)))
-    arguments.addAll(listOf("--vendor", "TermoraDev"))
-    arguments.addAll(listOf("--copyright", "TermoraDev"))
-    arguments.addAll(listOf("--app-content", "$buildDir/plugins"))
+    arguments.addAll(listOf("--vendor", "zzmark"))
+    arguments.addAll(listOf("--copyright", "TermoraDev & zzmark"))
 
     if (os.isMacOsX) {
         arguments.addAll(listOf("--mac-package-name", project.name.uppercaseFirstChar()))
         arguments.addAll(listOf("--mac-app-category", "developer-tools"))
-        arguments.addAll(listOf("--mac-package-identifier", "${project.group}"))
+        arguments.addAll(listOf("--mac-package-identifier", "app.termora.zzmark"))
         arguments.addAll(listOf("--icon", "${projectDir.absolutePath}/src/main/resources/icons/termora.icns"))
     }
 
@@ -446,7 +462,7 @@ tasks.register<Exec>("jpackage") {
         arguments.add(if (isDeb) "deb" else "app-image")
         if (isDeb) {
             arguments.add("--linux-deb-maintainer")
-            arguments.add("support@termora.app")
+            arguments.add("zzmark <https://github.com/zzmark/termora>")
         }
     } else {
         throw UnsupportedOperationException()
@@ -459,6 +475,13 @@ tasks.register<Exec>("jpackage") {
     }
 
     commandLine(arguments)
+
+    doFirst {
+        val pluginsDir = layout.buildDirectory.dir("plugins").get().asFile
+        if (pluginsDir.isDirectory && pluginsDir.listFiles()?.isNotEmpty() == true) {
+            args("--app-content", pluginsDir.absolutePath)
+        }
+    }
 
 }
 
@@ -549,31 +572,31 @@ fun packOnWindows(distributionDir: Directory, finalFilenameWithoutExtension: Str
         workingDir = dir
     }
 
-    // exe
-    cfg.writeText(StringBuilder(configText).appendLine("java-options=-Djpackage.app-layout=exe").toString())
-    exec {
-        commandLine(
-            "iscc",
-            "/DMyAppId=${projectName}",
-            "/DMyAppName=${projectName}",
-            "/DMyAppVersion=${appVersion}",
-            "/DMyOutputDir=${distributionDir.asFile.absolutePath}",
-            "/DMySetupIconFile=${FileUtils.getFile(projectDir, "src", "main", "resources", "icons", "termora.ico")}",
-            "/DMyWizardSmallImageFile=${
-                FileUtils.getFile(
-                    projectDir,
-                    "src",
-                    "main",
-                    "resources",
-                    "icons",
-                    "termora_128x128.bmp"
-                )
-            }",
-            "/DMySourceDir=${FileUtils.getFile(dir, projectName).absolutePath}",
-            "/F${finalFilenameWithoutExtension}",
-            FileUtils.getFile(projectDir, "src", "main", "resources", "termora.iss")
-        )
-    }
+//    // exe
+//    cfg.writeText(StringBuilder(configText).appendLine("java-options=-Djpackage.app-layout=exe").toString())
+//    exec {
+//        commandLine(
+//            "iscc",
+//            "/DMyAppId=${projectName}",
+//            "/DMyAppName=${projectName}",
+//            "/DMyAppVersion=${appVersion}",
+//            "/DMyOutputDir=${distributionDir.asFile.absolutePath}",
+//            "/DMySetupIconFile=${FileUtils.getFile(projectDir, "src", "main", "resources", "icons", "termora.ico")}",
+//            "/DMyWizardSmallImageFile=${
+//                FileUtils.getFile(
+//                    projectDir,
+//                    "src",
+//                    "main",
+//                    "resources",
+//                    "icons",
+//                    "termora_128x128.bmp"
+//                )
+//            }",
+//            "/DMySourceDir=${FileUtils.getFile(dir, projectName).absolutePath}",
+//            "/F${finalFilenameWithoutExtension}",
+//            FileUtils.getFile(projectDir, "src", "main", "resources", "termora.iss")
+//        )
+//    }
 
 }
 

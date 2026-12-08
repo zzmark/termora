@@ -1,0 +1,45 @@
+# Termora（`2.x-zzmark`）仓库指南
+
+本仓库是基于 `TermoraDev/termora` `2.x` 的 Kotlin/JVM + Swing 桌面端定制分支。改动已有定制特性前，先查阅 [`docs/README.md`](docs/README.md) 与 [`docs/fork-diff.md`](docs/fork-diff.md) 了解现有边界与实现。
+
+## 目录结构
+
+| 路径 | 职责说明 |
+| --- | --- |
+| `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板与内置协议核心模块 |
+| `src/main/resources/` | 图标、打包模板与 `i18n/messages*.properties` |
+| `src/test/kotlin/`、`src/test/resources/` | JUnit 5 + Kotlin Test 单测及 Testcontainers Dockerfile（如 `sshd/`） |
+| `plugins/` | 保留的自定义插件目录（已移除上游受限许可的 14 个内置插件），接入方式见 [`plugins/README.md`](plugins/README.md) |
+| `docs/` | 文档中心（`README.md`、`fork-diff.md`、`development/`） |
+| `build.gradle.kts`、`gradle/libs.versions.toml`、`THIRDPARTY`、`VERSION`、`build.ps1`、`build.sh` | Gradle 构建脚本、共享依赖版本、第三方许可清单、构建版本号及各平台打包脚本 |
+
+## 构建与测试
+
+统一使用仓库自带 Gradle Wrapper（Windows 用 `.\gradlew.bat`，macOS/Linux 用 `./gradlew`），需要 JDK/JBR 25（推荐 JetBrains Runtime）；完整构建说明见 [`docs/development/build.md`](docs/development/build.md)。
+
+```sh
+./gradlew :run
+./gradlew test
+./gradlew classes
+./gradlew :check-license
+```
+
+- **本地打包**：Windows 执行 `.\build.ps1`（仅产便携 ZIP）；macOS / Linux 执行 `./build.sh`。当前已移除上游受限许可插件，默认打包脚本仅构建主程序；若后续在 `plugins/` 添加自研插件并将产物输出至 `build/plugins/`，`:run` 与 `:jpackage` 会自动加载/打包。
+- **JAR 输出隔离**：`tasks.jar` 输出到 `build/main-jar/`，再由 `copy-dependencies` 复制进 `build/libs/`；不要改回 `build/libs/`，避免与依赖复制任务的输出目录冲突。
+- **运行时重建**：`jlink` 要求输出目录不存在，重复生成前需先执行 `clean`。
+- **平台打包调整**：Windows `packOnWindows` 已停用 `iscc`（Inno Setup）EXE 安装包生成。
+- **测试前提**：`SSHDTest` / `SFTPTest` 通过 Testcontainers 自动从 `src/test/resources/sshd` 构建镜像（需可用容器运行时）。
+- **依赖治理**：新增依赖须同步更新 `gradle/libs.versions.toml` 与 `THIRDPARTY`，并通过 `:check-license` 检查。
+
+## 关键工程约束
+
+- **代码风格与国际化**：遵循 `kotlin.code.style=official`（4 空格缩进）及现有 Swing/协程写法，不擅自引入新格式化工具；新增或修改界面文案时至少同步补齐 `messages.properties`、`messages_zh_CN.properties`、`messages_zh_TW.properties`。
+
+## 文档与提交约定
+
+- **自动维护文档**：每次完成代码或构建改动时，主动检查并更新受影响的文档，无需用户单独提醒：
+  - **功能、行为、删减与构建变更**：同步新增或更新 `docs/features/`、`docs/development/` 对应文档（沿用「概述 -> 入口与配置 -> 行为与细节 -> 实现与测试」结构，多用表格与短要点），并同步更新 [`docs/fork-diff.md`](docs/fork-diff.md) 与 [`docs/README.md`](docs/README.md)。
+  - **主要新功能或面向用户的发行变更**：同步更新 [`README.md`](README.md)（保持一句话摘要与文档链接，不写入构建与内部工程细节）。
+  - **目录结构、构建规则或关键约束变更**：同步更新本文件（`AGENTS.md`）。
+  - **纯内部重构或测试补充**（不改变功能、配置、行为与工程约束）：无需额外改写文档。
+- **提交信息**：沿用本分支中文 Conventional Commit 格式，例如 `feat: 模块 - 简要说明`、`fix: 模块 - 简要说明`、`chore: 模块 - 简要说明`。

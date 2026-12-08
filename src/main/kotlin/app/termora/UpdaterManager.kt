@@ -67,7 +67,7 @@ class UpdaterManager private constructor() {
     fun fetchLatestVersion(): LatestVersion {
         try {
             val isBetaVersion = Application.isBetaVersion()
-            val url = StringBuilder("https://api.github.com/repos/TermoraDev/termora/releases")
+            val url = StringBuilder("https://api.github.com/repos/zzmark/termora/releases")
             if (isBetaVersion) {
                 url.append("?per_page=10")
             } else {

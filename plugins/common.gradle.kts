@@ -30,10 +30,6 @@ tasks.withType<Jar>().configureEach {
         )
     }
 
-    from(rootProject.layout.projectDirectory.file("plugins/LICENSE")) {
-        into("META-INF")
-    }
-
     from(rootProject.layout.projectDirectory.file("plugins/THIRDPARTY")) {
         into("META-INF")
     }

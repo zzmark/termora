@@ -1,101 +1,32 @@
-<div align="center">
-<a href="./README.de_DE.md">Deutsch</a> | <a href="./README.zh_CN.md">简体中文</a> | <a href="./README.pt_BR.md">Português (Brasil)</a>
-</div>
-
 # Termora
 
-**Termora** is a cross-platform terminal emulator and SSH client, available on **Windows, macOS, and Linux**.
+本仓库是 [Termora](https://github.com/TermoraDev/termora) 的个人 fork。
 
-<div align="center">
-  <img src="docs/readme.png" alt="Readme" />
-</div>
+## 上游原仓库与原始文档
 
-Termora is developed using [**Kotlin/JVM**](https://kotlinlang.org/) and partially implements the [**XTerm control sequence protocol**](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html). Its long-term goal is to achieve **full platform support** (including Android, iOS, and iPadOS) via [**Kotlin Multiplatform**](https://kotlinlang.org/docs/multiplatform.html).
+> - [原 README（English）](https://github.com/TermoraDev/termora/blob/f0acbb40845c4ab2ddeb588951204ee9a9f727a9/README.md)
+> - [原 README（简体中文）](https://github.com/TermoraDev/termora/blob/f0acbb40845c4ab2ddeb588951204ee9a9f727a9/README.zh_CN.md)
+> - **上游基线**：[a3c28315](https://github.com/TermoraDev/termora/tree/a3c283150951bedc094e57651beba6bd0bc6bb55)（`2.x`，2026-07-07）
 
+## 与原分支的差异
 
+完整清单见 [与原分支的完整差异清单](docs/fork-diff.md)。
 
-## ✨ Features
+### 删减与调整
 
-- 🧬 Cross-platform support
-- 🔐 Built-in key manager
-- 🖼️ X11 forwarding
-- 🧑‍💻 SSH-Agent integration
-- 💻 System information display
-- 📁 GUI-based SFTP file management
-- 📊 Nvidia GPU usage monitoring
-- ⚡ Quick command shortcuts
+- **Windows 安装包与官方渠道**：停用 Inno Setup `.exe` 安装包，Windows 仅产出便携版 ZIP；上游 Homebrew / WinGet / Microsoft Store / Releases 渠道不适用于本分支。
+- **移除上游受限许可插件**：删除上游 `plugins/LICENSE`（禁止修改与再分发）约束的 14 个内置插件源码与默认打包任务，保留 `plugins/` 目录用于后续自研插件。
+- **去上游遥测、云账号与更新改指**：移除 Mixpanel 埋点上报及上游云端账号登录/同步后台，自动更新改指向本仓库。
 
+## 本地开发与构建
 
-## 🚀 File Transfer
+推荐使用 [JetBrainsRuntime](https://github.com/JetBrains/JetBrainsRuntime) JDK 25：
 
-- Direct transfers between server A ↔ B
-- Recursive folder support
-- Up to **6 concurrent transfer tasks**
+- 本地运行：`./gradlew :run`
+- 运行测试：`./gradlew test`
 
-<div align="center">
-  <img src="docs/transfer.png" alt="Transfer" />
-</div>
+完整构建与打包说明见 [本地构建与打包](docs/development/build.md)，全部文档索引见 [文档中心](docs/README.md)。
 
+## 授权协议
 
-
-## 📝 File Editing
-
-- Auto-upload after editing and saving
-- Rename files and folders
-- Quick deletion of large folders (`rm -rf` supported)
-- Visual permission editing
-- Create new files and folders
-
-<div align="center">
-  <img src="docs/transfer-edit.png" alt="Transfer Edit" />
-</div>
-
-## 💻 Hosts
-
-- Tree-like hierarchical structure, similar to folders
-- Assign tags to individual hosts
-- Import hosts from other tools
-- Open with the transfer tool
-
-<div align="center">
-  <img src="docs/host.png" alt="Transfer Edit" />
-</div>
-
-## 🧩 Plugins
-
-- 🌍 Geo: Display geolocation of hosts
-- 🔄 Sync: Sync settings to Gist or WebDAV
-- 🗂️ WebDAV: Connect to WebDAV storage
-- 📝 Editor: Built-in SFTP file editor
-- 📡 SMB:  Connect to [SMB](https://en.wikipedia.org/wiki/Server_Message_Block)
-- ☁️ S3: Connect to S3 object storage
-- ☁️ Huawei OBS: Connect to Huawei Cloud OBS
-- ☁️ Tencent COS: Connect to Tencent Cloud COS
-- ☁️ Alibaba OSS: Connect to Alibaba Cloud OSS
-- 👉 [View all plugins...](https://www.termora.app/plugins)
-
-
-
-
-## 📦 Download
-
-- 🧾 [Latest Release](https://github.com/TermoraDev/termora/releases/latest)
-- 🍺 **Homebrew**: `brew install --cask termora`
-- 🔨 **WinGet**: `winget install termora`
-- <img src="https://apps.microsoft.com/assets/icons/logo-16x16.png" alt="microsoft logo"/> <b>Microsoft Store</b>: <a href="https://apps.microsoft.com/store/detail/9NRZBHG43SB9?cid=DevShareMCLPCS">Visit Termora in the Microsoft Store</a>
-
-
-
-## 🛠️ Development
-
-We recommend using the [JetBrainsRuntime](https://github.com/JetBrains/JetBrainsRuntime) JDK for development.
-
-- Run locally: `./gradlew :run`
-
-
-## 📄 License
-
-This software is distributed under a dual-license model. You may choose one of the following options:
-
-- **AGPL-3.0**: Use, distribute, and modify the software under the terms of the [AGPL-3.0](https://opensource.org/license/agpl-v3).
-- **Proprietary License**: For closed-source or proprietary use, please contact the author to obtain a commercial license.
+本分支基于上游 AGPL-3.0 代码构建，仅以 **[AGPL-3.0](LICENSE)** 协议对外分发。如需针对上游原版的闭源或商业授权，请直接联系上游原作者。

@@ -19,6 +19,7 @@ import com.formdev.flatlaf.util.SystemInfo
 import com.jgoodies.forms.builder.FormBuilder
 import com.jgoodies.forms.layout.FormLayout
 import com.jthemedetecor.OsThemeDetector
+import org.jdesktop.swingx.JXHyperlink
 import com.sun.jna.LastErrorException
 import com.sun.jna.Native
 import com.sun.jna.platform.WindowUtils
@@ -923,14 +924,14 @@ class SettingsOptionsPane : OptionsPane() {
         private fun p(): JPanel {
             val layout = FormLayout(
                 "left:pref, $FORM_MARGIN, default:grow",
-                "pref, 20dlu, pref, 4dlu, pref, 4dlu, pref, 4dlu, pref, 4dlu, pref"
+                "pref, 20dlu, pref, 4dlu, pref, 4dlu, pref, 4dlu, pref, 4dlu, pref, 4dlu, pref, 4dlu, pref"
             )
 
 
             var rows = 1
             val step = 2
 
-            val branch = if (Application.isUnknownVersion()) "main" else Application.getVersion()
+            val branch = "2.x-zzmark"
 
             val builder = FormBuilder.create().padding("$FORM_MARGIN, $FORM_MARGIN, $FORM_MARGIN, $FORM_MARGIN")
                 .layout(layout).debug(false)
@@ -938,31 +939,50 @@ class SettingsOptionsPane : OptionsPane() {
                 .xyw(1, rows, 3, "center, fill").apply { rows += step }
                 .add("${I18n.getString("termora.settings.about.author")}:").xy(1, rows)
                 .add(createHyperlink("https://github.com/hstyi")).xy(3, rows).apply { rows += step }
+                .add("${I18n.getString("termora.settings.about.maintainer")}:").xy(1, rows)
+                .add(createHyperlink("https://github.com/zzmark")).xy(3, rows).apply { rows += step }
                 .add("${I18n.getString("termora.settings.about.source")}:").xy(1, rows)
                 .add(
                     createHyperlink(
-                        "https://github.com/TermoraDev/termora/tree/${branch}",
-                        "https://github.com/TermoraDev/termora",
+                        "https://github.com/zzmark/termora/tree/${branch}",
+                        "https://github.com/zzmark/termora",
                     )
                 ).xy(3, rows).apply { rows += step }
+                .add("${I18n.getString("termora.settings.about.upstream")}:").xy(1, rows)
+                .add(createHyperlink("https://github.com/TermoraDev/termora")).xy(3, rows).apply { rows += step }
                 .add("${I18n.getString("termora.settings.about.issue")}:").xy(1, rows)
-                .add(createHyperlink("https://github.com/TermoraDev/termora/issues")).xy(3, rows).apply { rows += step }
+                .add(createHyperlink("https://github.com/zzmark/termora/issues")).xy(3, rows).apply { rows += step }
+                .add("${I18n.getString("termora.settings.about.license")}:").xy(1, rows)
+                .add(
+                    createDialogLink("AGPL-3.0") {
+                        LicenseNoticeDialog(
+                            owner,
+                            I18n.getString("termora.settings.about.license"),
+                            LicenseNotices.load("LICENSE"),
+                        ).apply { isVisible = true }
+                    }
+                ).xy(3, rows).apply { rows += step }
                 .add("${I18n.getString("termora.settings.about.third-party")}:").xy(1, rows)
                 .add(
-                    createHyperlink(
-                        "https://github.com/TermoraDev/termora/blob/${branch}/THIRDPARTY",
-                        "Open-source software"
-                    )
+                    createDialogLink("Open-source software") {
+                        LicenseNoticeDialog(
+                            owner,
+                            I18n.getString("termora.settings.about.third-party"),
+                            LicenseNotices.load("THIRDPARTY"),
+                        ).apply { isVisible = true }
+                    }
                 ).xy(3, rows).apply { rows += step }
-
-            if (I18n.isChinaMainland()) {
-                builder.add("交流群:").xy(1, rows)
-                    .add(createHyperlink("https://www.termora.cn/muted/discussion-group", "Discussion Group"))
-                    .xy(3, rows).apply { rows += step }
-            }
 
             return builder.build()
 
+        }
+
+        private fun createDialogLink(text: String, onClick: () -> Unit): JXHyperlink {
+            return JXHyperlink(object : AnAction(text) {
+                override fun actionPerformed(evt: AnActionEvent) {
+                    onClick()
+                }
+            }).apply { isFocusable = true }
         }
 
         private fun createHyperlink(url: String, text: String = url): Hyperlink {

@@ -13,7 +13,6 @@ import okhttp3.Request
 import okhttp3.internal.closeQuietly
 import org.apache.commons.io.FileUtils
 import org.apache.commons.lang3.StringUtils
-import org.apache.commons.lang3.Strings
 import org.apache.commons.lang3.exception.ExceptionUtils
 import org.apache.commons.net.io.CopyStreamEvent
 import org.apache.commons.net.io.CopyStreamListener
@@ -134,7 +133,7 @@ internal class UpdaterDialog(owner: Window, private val latestVersion: UpdaterMa
                 try {
                     downloadPkg()
                 } catch (_: LatestReleaseException) {
-                    Application.browse(URI.create("https://github.com/TermoraDev/termora/releases/latest"))
+                    Application.browse(URI.create("https://github.com/zzmark/termora/releases/latest"))
                     SwingUtilities.invokeLater { doCancelAction() }
                 } catch (e: Exception) {
                     if (log.isErrorEnabled) log.error(e.message, e)
@@ -190,14 +189,6 @@ internal class UpdaterDialog(owner: Window, private val latestVersion: UpdaterMa
         val asset = latestVersion.assets.find { it.name == filename } ?: throw LatestReleaseException()
 
         var url = asset.downloadUrl
-
-        if (I18n.isChinaMainland()) {
-            url = Strings.CI.replace(
-                url,
-                "https://github.com/TermoraDev/termora/releases/download/",
-                "https://dl.termora.cn/termora/"
-            )
-        }
 
         val response = httpClient.newCall(Request.Builder().url(url).get().build())
             .execute()
