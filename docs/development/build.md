@@ -3,6 +3,7 @@
 ## 环境要求
 
 - **JDK**：JDK/JBR 25（`build.gradle.kts` 配置了 Java 25 toolchain，开发建议优先使用 JetBrains Runtime；支持通过根目录 `local.properties` 指定本地 `java.home` / `JAVA_HOME`，该文件默认被 `.gitignore` 忽略）。
+- **版本号**：维护于根目录 [`VERSION`](../../VERSION)，采用 `2.0.YYMMDD` 格式（`2.0` 大版本加封版日期，如 `2.0.261201`）。
 - **打包工具**：`zip` 与 `unzip`（用于 `:dist` 生成最终压缩产物）。
 - **Windows**：本机 .NET Framework 4.0 `csc.exe`（默认路径为 `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`），用于在 `processResources` 阶段编译嵌入式 RDP 宿主 `src/main/csharp/RdpActiveXHost.cs`。
 - **macOS**：Xcode Command Line Tools，以及 `create-dmg`、FreeRDP 构建所需的 Homebrew 依赖，详见 [macOS 内置 FreeRDP 构建说明](freerdp-macos.md)。
