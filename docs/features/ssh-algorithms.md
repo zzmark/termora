@@ -1,0 +1,50 @@
+# SSH 算法策略与弱算法确认
+
+支持按主机配置 SSH 版本与五类算法三段优先级策略（正常 / 警告 / 禁用），并在协商命中警告算法时于认证前弹窗确认。
+
+## 入口与配置
+
+- **主机 SSH 设置**（`SSHHostOptionsPane`）：
+
+| 配置项 | 可选内容与说明 |
+| --- | --- |
+| SSH 版本 | `Auto`（自动）、`V1`（强制 SSH-1）、`V2`（强制 SSH-2）。Apache MINA SSHD 仅支持 SSH-2，保存校验与客户端创建会拒绝 `V1` |
+| 五类算法列表 | 密钥交换（KEX）、主机密钥、加密（Cipher）、MAC、压缩（Compression） |
+| 自定义开关 | 每个主机单一总开关；关闭时完全委托当前 MINA 默认策略并展示实时默认列表，且**保留**真实修改过的自定义策略 |
+
+## 三段算法策略与弱算法确认
+
+开启自定义时，每类算法列表由两个不可相互跨越的分隔标记（`warn` 始终位于 `disabled` 上方）划分为三段，列表顺序即实际发送优先级，且保存时每类至少需保留一个当前 MINA 可用算法：
+
+| 区域 | 是否发送给服务端 | 协商命中后的行为 |
+| --- | --- | --- |
+| `== warn below ==` 上方（`normal`） | 是 | 正常使用 |
+| `warn` 与 `disabled` 之间（`warn`） | 是 | 建立传输加密后、发送密码或私钥前弹出 `SshAlgorithmWarningDialog` 确认 |
+| `== disabled below ==` 下方（`disabled`） | 否 | 不加入 MINA 算法工厂列表 |
+
+### 推荐策略与警告确认
+
+- **恢复推荐策略**：运行时根据当前 MINA 能力动态构造：当前 MINA 默认算法按原始顺序放入 `normal`；旧版本兼容算法（如环境支持的 `diffie-hellman-group1-sha1`、`diffie-hellman-group14-sha1`、`diffie-hellman-group-exchange-sha1`，非默认主机密钥签名，以及 `zlib`/`zlib@openssh.com`）放入 `warn`；其余可用算法放入 `disabled`（`none` Cipher 不进入候选；`group1-sha1` 的 fallback 仅在自定义启用时打开）。
+- **认证前拦截**：初始 KEX 完成后、发送认证凭据与调用 `session.auth()` 前检查协商结果（Cipher、MAC、Compression 同时校验 C2S/S2C 并去重）。命中 `warn` 区即弹出汇总窗口让用户选择「仅本次继续」或「取消连接」（无法获取窗口 owner 时安全失败取消）；确认仅本次有效，不改写保存策略。
+
+## 持久化与 MINA 升级兼容
+
+配置存储在 `Host.options.extras`（`sshVersion`、`sshAlgorithmsCustomized` 与 `sshKeyExchangePolicy` / `sshHostKeyPolicy` / `sshCipherPolicy` / `sshMacPolicy` / `sshCompressionPolicy` 五个 version-1 JSON 策略键）：
+
+- **实时默认与精简保存**：未启用自定义时，读取直接返回当前 MINA 实时默认列表（忽略历史自动保存的默认快照），保存时也仅持久化与当前默认存在实质差异的类别。
+- **旧版配置迁移**：旧版逗号分隔排序键在读取时自动迁移：若体现自定义则迁入 `normal`（未列出算法进 `disabled`），等价于旧版默认则保持跟随当前 MINA 默认。
+- **MINA 升级规范化**：重复项保留首次位置；已保存但当前不可用的算法保留原位并灰显提示；MINA 新增算法一律追加到 `disabled` 而不会静默启用。
+
+> 同一 `SshClient` 的算法策略会应用到通过它建立的跳板机各跳。
+
+## 实现与测试
+
+| 文件 | 职责 |
+| --- | --- |
+| `SSHHostOptionsPane.kt` | SSH 版本与三段策略编辑器、未自定义实时默认展示与真实自定义过滤保存 |
+| `SshAlgorithms.kt` / `SshAlgorithmWarningDialog.kt` | MINA 目录、推荐策略、旧配置迁移、规范化与弱算法确认框 |
+| `SshClients.kt` | 算法工厂注入与 KEX 后置认证拦截 |
+
+```powershell
+.\gradlew.bat :test --tests app.termora.plugin.internal.ssh.SshAlgorithmsTest
+```

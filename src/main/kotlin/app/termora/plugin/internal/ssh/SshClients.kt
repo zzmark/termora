@@ -21,7 +21,6 @@ import org.apache.sshd.client.channel.ClientChannelEvent
 import org.apache.sshd.client.config.hosts.HostConfigEntry
 import org.apache.sshd.client.config.hosts.HostConfigEntryResolver
 import org.apache.sshd.client.config.hosts.KnownHostEntry
-import org.apache.sshd.client.kex.DHGClient
 import org.apache.sshd.client.keyverifier.KnownHostsServerKeyVerifier
 import org.apache.sshd.client.keyverifier.ModifiedServerKeyAcceptor
 import org.apache.sshd.client.keyverifier.ServerKeyVerifier
@@ -35,7 +34,6 @@ import org.apache.sshd.common.channel.ChannelFactory
 import org.apache.sshd.common.channel.PtyChannelConfiguration
 import org.apache.sshd.common.channel.PtyChannelConfigurationHolder
 import org.apache.sshd.common.cipher.CipherNone
-import org.apache.sshd.common.compression.BuiltinCompressions
 import org.apache.sshd.common.config.keys.KeyRandomArt
 import org.apache.sshd.common.config.keys.KeyUtils
 import org.apache.sshd.common.future.CloseFuture
@@ -45,11 +43,9 @@ import org.apache.sshd.common.io.IoConnectFuture
 import org.apache.sshd.common.io.IoConnector
 import org.apache.sshd.common.io.IoServiceEventListener
 import org.apache.sshd.common.io.IoSession
-import org.apache.sshd.common.kex.BuiltinDHFactories
 import org.apache.sshd.common.keyprovider.KeyIdentityProvider
 import org.apache.sshd.common.session.Session
 import org.apache.sshd.common.session.SessionListener
-import org.apache.sshd.common.signature.BuiltinSignatures
 import org.apache.sshd.common.util.net.SshdSocketAddress
 import org.apache.sshd.core.CoreModuleProperties
 import org.apache.sshd.server.forward.AcceptAllForwardingFilter
@@ -86,6 +82,7 @@ import kotlin.math.max
 object SshClients {
 
     val HOST_KEY = AttributeRepository.AttributeKey<Host>()
+    private const val ALGORITHM_EXTRAS = "SshAlgorithmExtras"
 
     private val hostManager get() = HostManager.Companion.getInstance()
     private val log by lazy { LoggerFactory.getLogger(SshClients::class.java) }
@@ -252,12 +249,6 @@ object SshClients {
 
         val timeout = Duration.ofSeconds(host.options.extras["timeout"]?.toLongOrNull() ?: 60)
         val session = client.connect(entry).verify(timeout).session
-        if (host.authentication.type == AuthenticationType.Password) {
-            if (StringUtils.isNotBlank(host.authentication.password))
-                session.addPasswordIdentity(host.authentication.password)
-        } else if (host.authentication.type == AuthenticationType.PublicKey) {
-            session.keyIdentityProvider = OhKeyPairKeyPairProvider(host.authentication.password)
-        }
 
         if (host.options.enableX11Forwarding) {
             val segments = host.options.x11Forwarding.split(":")
@@ -269,6 +260,38 @@ object SshClients {
                     CoreModuleProperties.X11_BASE_PORT.set(session, 6000 + x11Port)
                 }
             }
+        }
+
+        val kexState = session.waitFor(
+            EnumSet.of(ClientSession.ClientSessionEvent.WAIT_AUTH, ClientSession.ClientSessionEvent.CLOSED),
+            timeout,
+        )
+        if (!kexState.contains(ClientSession.ClientSessionEvent.WAIT_AUTH)) {
+            throw SshException(I18n.getString("termora.ssh.connection.kex-failed"))
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val algorithmExtras = client.properties[ALGORITHM_EXTRAS] as? Map<String, String> ?: host.options.extras
+        val warnings = SshAlgorithms.negotiatedWarnings(algorithmExtras, session.kexNegotiationResult)
+        if (warnings.isNotEmpty()) {
+            val owner = client.properties["owner"] as Window?
+            val confirmed = SshAlgorithmWarningDialog.confirm(
+                owner,
+                host.name,
+                "${host.host}:${host.port}",
+                warnings,
+            )
+            if (!confirmed) {
+                session.close(true)
+                throw SshException(I18n.getString("termora.ssh.warning.cancelled"))
+            }
+        }
+
+        if (host.authentication.type == AuthenticationType.Password) {
+            if (StringUtils.isNotBlank(host.authentication.password))
+                session.addPasswordIdentity(host.authentication.password)
+        } else if (host.authentication.type == AuthenticationType.PublicKey) {
+            session.keyIdentityProvider = OhKeyPairKeyPairProvider(host.authentication.password)
         }
 
         try {
@@ -342,40 +365,29 @@ object SshClients {
      * 打开一个客户端
      */
     fun openClient(host: Host): SshClient {
+        if (SshAlgorithms.version(host.options.extras) == SshVersion.V1) {
+            throw SshException(I18n.getString("termora.new-host.ssh.version-v1-unsupported"))
+        }
+
         val builder = ClientBuilder.builder()
         builder.globalRequestHandlers(listOf(KeepAliveHandler.INSTANCE))
             .factory { MyJGitSshClient() }
 
-        val keyExchangeFactories = ClientBuilder.setUpDefaultKeyExchanges(true).toMutableList()
-
-        // https://github.com/TermoraDev/termora/issues/123
-        @Suppress("DEPRECATION")
-        keyExchangeFactories.addAll(
-            listOf(
-                DHGClient.newFactory(BuiltinDHFactories.dhg1),
-                DHGClient.newFactory(BuiltinDHFactories.dhg14),
-                DHGClient.newFactory(BuiltinDHFactories.dhgex),
-            )
-        )
-        builder.keyExchangeFactories(keyExchangeFactories)
-
-        val compressionFactories = ClientBuilder.setUpDefaultCompressionFactories(true).toMutableList()
-        for (compression in listOf(
-            BuiltinCompressions.none,
-            BuiltinCompressions.zlib,
-            BuiltinCompressions.delayedZlib
-        )) {
-            if (compressionFactories.contains(compression)) continue
-            compressionFactories.add(compression)
+        if (SshAlgorithms.isCustomized(host.options.extras)) {
+            for (category in SshAlgorithmCategory.entries) {
+                val policy = SshAlgorithms.policy(category, host.options.extras)
+                if (!SshAlgorithms.hasAvailableEnabledAlgorithms(category, policy)) {
+                    throw SshException(
+                        I18n.getString("termora.new-host.ssh.no-enabled-algorithms", category.name)
+                    )
+                }
+            }
+            builder.keyExchangeFactories(SshAlgorithms.keyExchangeFactories(host.options.extras))
+            builder.signatureFactories(SshAlgorithms.hostKeyFactories(host.options.extras))
+            builder.cipherFactories(SshAlgorithms.cipherFactories(host.options.extras))
+            builder.macFactories(SshAlgorithms.macFactories(host.options.extras))
+            builder.compressionFactories(SshAlgorithms.compressionFactories(host.options.extras))
         }
-        builder.compressionFactories(compressionFactories)
-
-        val signatureFactories = ClientBuilder.setUpDefaultSignatureFactories(true).toMutableList()
-        for (signature in BuiltinSignatures.entries) {
-            if (signatureFactories.contains(signature)) continue
-            signatureFactories.add(signature)
-        }
-        builder.signatureFactories(signatureFactories)
 
         if (host.tunnelings.isEmpty() && host.options.jumpHosts.isEmpty()) {
             builder.forwardingFilter(RejectAllForwardingFilter.INSTANCE)
@@ -391,7 +403,7 @@ object SshClients {
         builder.channelFactories(channelFactories)
 
         val sshClient = builder.build() as JGitSshClient
-
+        sshClient.properties[ALGORITHM_EXTRAS] = host.options.extras
         // https://github.com/TermoraDev/termora/issues/180
         // JGit 会尝试读取本地的私钥或缓存的私钥
         sshClient.keyIdentityProvider = KeyIdentityProvider { mutableListOf() }
@@ -428,7 +440,9 @@ object SshClients {
         val timeout = Duration.ofSeconds(host.options.extras["timeout"]?.toLongOrNull() ?: 60)
 
         CoreModuleProperties.HEARTBEAT_INTERVAL.set(sshClient, Duration.ofSeconds(heartbeatInterval.toLong()))
-        CoreModuleProperties.ALLOW_DHG1_KEX_FALLBACK.set(sshClient, true)
+        if (SshAlgorithms.allowsDhGroup1(host.options.extras)) {
+            CoreModuleProperties.ALLOW_DHG1_KEX_FALLBACK.set(sshClient, true)
+        }
         CoreModuleProperties.IO_CONNECT_TIMEOUT.set(sshClient, timeout)
 
         sshClient.setKeyPasswordProviderFactory { IdentityPasswordProvider(CredentialsProvider.getDefault()) }

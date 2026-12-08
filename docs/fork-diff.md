@@ -7,6 +7,7 @@
 | 类别 | 说明 | 详细文档 |
 | --- | --- | --- |
 | 主密码与 SSH-Agent 解锁 | 使用 PBKDF2-HMAC-SHA512（210k）或本地 `ssh-agent` 签名派生密钥，AES-256-GCM 整体加密 `DbSecret`；支持两阶段解锁框与免密解锁回退 | [主密码机制](features/master-password.md) |
+| SSH 算法策略与弱算法确认 | 按主机配置 SSH 版本与五类算法三段策略（正常/警告/禁用），未自定义时展示实时默认列表并仅持久化真实自定义策略，认证前弹出弱算法确认 | [SSH 算法策略](features/ssh-algorithms.md) |
 | 自定义终端主题 | 「设置 → 主题颜色」基于 `Custom Light`/`Custom Dark` 基底复制、重命名、删除、重置与编辑 24 项颜色，修改后热重载生效并联动外观设置 | [自定义终端主题](features/custom-themes.md) |
 | 主机标签页颜色 | 为主机配置预设色与自定义颜色（适配明暗主题叠加），在主机树与标签页右键提供统一入口并实时刷新同主机已打开标签页 | - |
 | 自动 AOT Cache 加速 | 为 Windows ZIP 与 Linux tar.gz 自动探测并维护 JDK 25 AOT Cache 生命周期，异常或创建失败自动熔断回退 | [自动 AOT Cache](features/aot-cache.md) |

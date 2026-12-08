@@ -10,6 +10,7 @@
 | 文档 | 内容说明 |
 | --- | --- |
 | [主密码与 SSH-Agent 解锁](features/master-password.md) | 本地数据库 `aes-secret` 保护、主密码与 `ssh-agent` 签名派生解锁及线程安全时序 |
+| [SSH 算法策略与弱算法确认](features/ssh-algorithms.md) | SSH 版本与三段算法优先级策略、实时默认列表及弱算法认证前警告 |
 | [自定义终端主题](features/custom-themes.md) | 主题管理、24 项颜色编辑、内置明暗基底与热重载机制 |
 | [自动 AOT Cache 启动加速](features/aot-cache.md) | 便携发行版 JDK 25 AOT Cache 自动探测、训练生命周期与失败回退 |
 
