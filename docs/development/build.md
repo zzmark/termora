@@ -26,6 +26,8 @@
 
 在仓库根目录执行 `./build.sh`。脚本依次执行 `:check-license`、`classes -x test`、`:jar :copy-dependencies :jlink`、`:jpackage` 与 `:dist`。
 
+- **macOS**：开发运行与 `jpackage` 均默认传入 `-Dsun.java2d.metal=false`（规避 JBR-9171 导致的窗口画面假死）。
+
 ## 本地运行与测试
 
 ```sh

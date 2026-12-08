@@ -9,6 +9,7 @@
 
 | 文档 | 内容说明 |
 | --- | --- |
+| [主密码与 SSH-Agent 解锁](features/master-password.md) | 本地数据库 `aes-secret` 保护、主密码与 `ssh-agent` 签名派生解锁及线程安全时序 |
 | [自定义终端主题](features/custom-themes.md) | 主题管理、24 项颜色编辑、内置明暗基底与热重载机制 |
 
 ## 开发与构建（`development/`）

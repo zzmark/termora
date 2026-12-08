@@ -14,9 +14,12 @@
 
 ### 新功能
 
+- **支持主密码**：支持主密码和本地 `ssh-agent` 免密签名解锁，[详见文档](docs/features/master-password.md)。
 - **自定义终端主题**：支持复制、重命名、删除、重置与编辑 24 项配色，[详见文档](docs/features/custom-themes.md)。
 
-### 删减与调整
+### 修复与删减
+
+- **macOS 渲染与弹窗修复**：禁用 Metal 渲染规避窗口假死，主密码解锁弹窗关闭后及时释放原生资源。
 
 - **Windows 安装包与官方渠道**：停用 Inno Setup `.exe` 安装包，Windows 仅产出便携版 ZIP；上游 Homebrew / WinGet / Microsoft Store / Releases 渠道不适用于本分支。
 - **移除上游受限许可插件**：删除上游 `plugins/LICENSE`（禁止修改与再分发）约束的 14 个内置插件源码与默认打包任务，保留 `plugins/` 目录用于后续自研插件。

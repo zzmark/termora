@@ -141,7 +141,9 @@ application {
         args.add("--add-opens java.desktop/sun.lwawt=ALL-UNNAMED")
         args.add("--add-opens java.desktop/sun.lwawt.macosx=ALL-UNNAMED")
         args.add("--add-exports java.desktop/com.apple.eawt=ALL-UNNAMED")
-        args.add("-Dsun.java2d.metal=true")
+        // JBR-9171: the Metal pipeline can leave a responsive window visually frozen on macOS 26
+        // until it is resized. Keep the documented workaround in development and packaged builds.
+        args.add("-Dsun.java2d.metal=false")
         args.add("-Dapple.awt.application.appearance=system")
     }
 
@@ -404,10 +406,10 @@ tasks.register<Exec>("jpackage") {
         "--add-exports java.base/sun.nio.ch=ALL-UNNAMED",
     )
 
-    options.add("-Dsun.java2d.metal=true")
-
     if (os.isMacOsX) {
         // NSWindow
+        // JBR-9171: resizing repaints a window that the Metal pipeline left visually frozen.
+        options.add("-Dsun.java2d.metal=false")
         options.add("-Dapple.awt.application.appearance=system")
         options.add("--add-opens java.desktop/java.awt=ALL-UNNAMED")
         options.add("--add-opens java.desktop/sun.font=ALL-UNNAMED")
