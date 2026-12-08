@@ -35,8 +35,8 @@
 ## GitHub Actions 发版
 
 - 发版流水线位于 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)，监听 `*.*.*-r*` 版本标签（也支持手动 `workflow_dispatch` 仅构建产物）。
-- CI 仅构建 Windows x64 便携 ZIP（`windows-2022`）与 macOS arm64 DMG（`macos-latest`）；标签触发时会校验标签名与根目录 `VERSION` 一致，构建完成后自动创建 GitHub Release 并附带两份安装包。
-- Windows ARM、macOS Intel 与 Linux 仅保留本地脚本及 Gradle 打包能力，不在 GitHub Actions 中构建。
+- CI 当前仅构建 Windows x64 便携 ZIP（`windows-2022`）；标签触发时会校验标签名与根目录 `VERSION` 一致，构建完成后自动创建 GitHub Release 并附带安装包。
+- macOS（arm64/Intel）、Windows ARM 与 Linux 保留本地脚本及 Gradle 打包能力，暂不在 GitHub Actions 中构建。
 
 ## 本地运行与测试
 
