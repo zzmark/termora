@@ -30,7 +30,7 @@
 - **JAR 输出隔离**：`tasks.jar` 输出到 `build/main-jar/`，再由 `copy-dependencies` 复制进 `build/libs/`；不要改回 `build/libs/`，避免与依赖复制任务的输出目录冲突。
 - **运行时重建**：`jlink` 要求输出目录不存在，重复生成前需先执行 `clean`。
 - **平台打包调整**：Windows `packOnWindows` 已停用 `iscc`（Inno Setup）EXE 安装包生成。
-- **测试前提**：`SSHDTest` / `SFTPTest` 通过 Testcontainers 自动从 `src/test/resources/sshd` 构建镜像（需可用容器运行时）。
+- **测试前提**：`SSHDTest` / `SFTPTest` 通过 Testcontainers 自动从 `src/test/resources/sshd` 构建镜像（需可用容器运行时）；`ExitConfirmationTest` 依赖桌面环境，无头环境会自动跳过。
 - **依赖治理**：新增依赖须同步更新 `gradle/libs.versions.toml` 与 `THIRDPARTY`，并通过 `:check-license` 检查。
 
 ## 关键工程约束

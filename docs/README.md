@@ -14,6 +14,7 @@
 | [SSH 终端系统状态栏](features/ssh-system-status.md) | 底部紧凑状态栏、CPU/内存/网络/用户/存储采样、右键操作与开关控制 |
 | [自定义终端主题](features/custom-themes.md) | 主题管理、24 项颜色编辑、内置明暗基底与热重载机制 |
 | [自动 AOT Cache 启动加速](features/aot-cache.md) | 便携发行版 JDK 25 AOT Cache 自动探测、训练生命周期与失败回退 |
+| [退出确认条件调整](features/exit-confirmation.md) | 根据连接标签页状态决定关闭主窗口时是否弹出退出确认 |
 
 ## 开发与构建（`development/`）
 

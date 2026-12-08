@@ -17,6 +17,7 @@
 ## 2. 增强与修复
 
 - **鼠标中键关闭标签页**：在终端标签页栏支持点击鼠标中键关闭可关闭标签页。
+- **退出确认条件优化**：关闭最后一个主窗口且当前没有已打开的连接标签页（含远端文件传输页与独立连接窗口）时跳过退出确认。详见 [退出确认](features/exit-confirmation.md)。
 - **macOS 渲染与弹窗释放修复**：开发运行与打包参数禁用 Metal 渲染（`-Dsun.java2d.metal=false`，规避 JBR-9171 窗口假死），并在 `MasterPasswordUnlockDialog.unlock()` 结束后调用 `dispose()` 释放原生 peer。详见 [主密码机制](features/master-password.md)。
 
 ## 3. 删减与行为变更
