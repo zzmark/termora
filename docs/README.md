@@ -11,6 +11,7 @@
 | --- | --- |
 | [主密码与 SSH-Agent 解锁](features/master-password.md) | 本地数据库 `aes-secret` 保护、主密码与 `ssh-agent` 签名派生解锁及线程安全时序 |
 | [SSH 算法策略与连接诊断](features/ssh-algorithms.md) | SSH 版本与三段算法优先级策略、弱算法认证前警告、连接阶段事件与 Debug 握手诊断 |
+| [SSH 终端系统状态栏](features/ssh-system-status.md) | 底部紧凑状态栏、CPU/内存/网络/用户/存储采样、右键操作与开关控制 |
 | [自定义终端主题](features/custom-themes.md) | 主题管理、24 项颜色编辑、内置明暗基底与热重载机制 |
 | [自动 AOT Cache 启动加速](features/aot-cache.md) | 便携发行版 JDK 25 AOT Cache 自动探测、训练生命周期与失败回退 |
 

@@ -15,6 +15,7 @@
 ### 新功能
 
 - **支持主密码**：支持主密码和本地 `ssh-agent` 免密签名解锁，[详见文档](docs/features/master-password.md)。
+- **SSH 终端系统状态栏**：参考 MobaXterm，底部单行展示 CPU 历史、内存、网络、用户与存储使用率，支持模块显隐、详情复制和常规开关，[详见文档](docs/features/ssh-system-status.md)。
 - **自定义终端主题**：支持复制、重命名、删除、重置与编辑 24 项配色，[详见文档](docs/features/custom-themes.md)。
 - **主机标签页颜色**：主机树与标签页右键可设预设色或自定义颜色。
 - **自动 AOT Cache 加速**：Windows ZIP 与 Linux tar.gz 自动探测并训练 JDK 25 AOT Cache 缩短冷启动，失败自动回退，[详见文档](docs/features/aot-cache.md)。

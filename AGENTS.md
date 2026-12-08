@@ -7,7 +7,7 @@
 | 路径 | 职责说明 |
 | --- | --- |
 | `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板与内置协议核心模块（`masterpassword` / `aot`） |
-| `src/main/resources/` | 图标、打包模板与 `i18n/messages*.properties` |
+| `src/main/resources/` | 图标资源、`scripts/system-status.sh` 与 `i18n/messages*.properties` |
 | `src/test/kotlin/`、`src/test/resources/` | JUnit 5 + Kotlin Test 单测及 Testcontainers Dockerfile（如 `sshd/`） |
 | `plugins/` | 保留的自定义插件目录（已移除上游受限许可的 14 个内置插件），接入方式见 [`plugins/README.md`](plugins/README.md) |
 | `tools/startup/` | Windows ZIP 冷启动测量脚本（`Measure-TermoraStartup.ps1`） |
