@@ -12,6 +12,10 @@
 
 完整清单见 [与原分支的完整差异清单](docs/fork-diff.md)。
 
+### 新功能
+
+- **自定义终端主题**：支持复制、重命名、删除、重置与编辑 24 项配色，[详见文档](docs/features/custom-themes.md)。
+
 ### 删减与调整
 
 - **Windows 安装包与官方渠道**：停用 Inno Setup `.exe` 安装包，Windows 仅产出便携版 ZIP；上游 Homebrew / WinGet / Microsoft Store / Releases 渠道不适用于本分支。

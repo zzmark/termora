@@ -2,7 +2,13 @@
 
 本文完整记录当前分支 `2.x-zzmark` 相对上游基线 [`TermoraDev/termora@a3c2831`](https://github.com/TermoraDev/termora/tree/a3c283150951bedc094e57651beba6bd0bc6bb55)（`2.x`，2026-07-07）的所有新增功能、增强修复、删减变更及构建工程调整。
 
-## 1. 删减与行为变更
+## 1. 新功能
+
+| 类别 | 说明 | 详细文档 |
+| --- | --- | --- |
+| 自定义终端主题 | 「设置 → 主题颜色」基于 `Custom Light`/`Custom Dark` 基底复制、重命名、删除、重置与编辑 24 项颜色，修改后热重载生效并联动外观设置 | [自定义终端主题](features/custom-themes.md) |
+
+## 2. 删减与行为变更
 
 - **Windows 安装包与官方分发渠道**：`build.gradle.kts` 的 `packOnWindows` 注释停用了 Inno Setup（`iscc`）`.exe` 安装包构建，Windows 本地打包只产出便携版 ZIP；上游 Homebrew、WinGet、Microsoft Store 与官方 GitHub Releases 渠道均对应原仓库版本，不适用于本 fork。
 - **仓库多语言 README 与演示截图清理**：删除原仓库多语言 README 副本（`README.zh_CN.md`、`README.de_DE.md`、`README.pt_BR.md`）及 `docs/` 下 12 张原仓库截图，精简重写为简体中文 [README.md](../README.md) 并重组整理 `docs/`。
@@ -12,7 +18,7 @@
 - **打包元数据与协议附带**：`build.gradle.kts` 在 `copy-dependencies` 中自动将 `LICENSE` 与 `THIRDPARTY` 复制进发行包；`jpackage`、POM、`AppxManifest.xml` 与 `termora.iss` 中的 `--vendor`、`--copyright`、包标识与项目 URL 改指 `zzmark`。
 - **移除上游受限许可插件**：删除上游 `plugins/LICENSE`（仅限公开查看、禁止修改与再分发）及其覆盖的 14 个内置插件源码，清空 [`plugins/THIRDPARTY`](../plugins/THIRDPARTY) 并移除 [`plugins/common.gradle.kts`](../plugins/common.gradle.kts) 对 `plugins/LICENSE` 的打包引用；从 `settings.gradle.kts`、`build.ps1`、`build.sh` 及 GitHub Actions 中摘除旧插件构建任务，保留 [`plugins/`](../plugins/README.md) 目录供后续自研插件使用，并将 `jpackage` 改为仅在 `build/plugins/` 非空时自动挂载 `--app-content`。
 
-## 2. 构建、依赖与测试调整
+## 3. 构建、依赖与测试调整
 
 - **本地一键构建脚本与仓库规范**：新增 [`build.ps1`](../build.ps1)（Windows）和 [`build.sh`](../build.sh)（macOS/Linux），当前均仅构建主程序；新增 [`AGENTS.md`](../AGENTS.md)。详见 [本地构建与打包](development/build.md)。
 - **Gradle 与依赖清理**：`build.gradle.kts` 将主程序 JAR 输出目录分离至 `build/main-jar/`，由 `copy-dependencies` 统一复制进 `build/libs/`；移除 `mixpanel` 依赖并同步更新 `gradle/libs.versions.toml` 与 `THIRDPARTY`。
