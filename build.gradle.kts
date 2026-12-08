@@ -1,5 +1,6 @@
 import org.apache.tools.ant.filters.ReplaceTokens
 import org.gradle.internal.jvm.Jvm
+import org.gradle.jvm.toolchain.JavaLauncher
 import org.gradle.kotlin.dsl.support.uppercaseFirstChar
 import org.gradle.nativeplatform.platform.internal.ArchitectureInternal
 import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
@@ -55,6 +56,34 @@ fun execIgnoreExitValue(action: ExecSpec.() -> Unit) {
     }.result.get()
 }
 
+fun resolveLocalJavaHome(rootDir: File): File? {
+    val file = rootDir.resolve("local.properties")
+    if (!file.isFile) return null
+    for (rawLine in file.readLines()) {
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith("#") || line.startsWith("!")) continue
+        val sep = line.indexOf('=')
+        if (sep <= 0) continue
+        val key = line.substring(0, sep).trim()
+        if (!key.equals("java.home", ignoreCase = true) && !key.equals("JAVA_HOME", ignoreCase = true)) continue
+        var value = line.substring(sep + 1).trim()
+        if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+            if (value.length >= 2) value = value.substring(1, value.length - 1)
+        }
+        value = value.replace("\\\\", "\\").trim()
+        if (value.isBlank()) return null
+        val dir = File(value)
+        if (!dir.isDirectory) {
+            throw GradleException("Configured java.home in local.properties does not exist: ${dir.absolutePath}")
+        }
+        return dir
+    }
+    return null
+}
+
+val localJavaHome: File? = resolveLocalJavaHome(rootProject.projectDir)
+val configuredJavaHome: File = localJavaHome ?: Jvm.current().javaHome
+
 allprojects {
     repositories {
         mavenCentral()
@@ -109,6 +138,9 @@ dependencies {
     api(libs.okhttp)
     api(libs.okhttp.logging)
     api(libs.sshd.core)
+    api(libs.sshd.sftp)
+    api(libs.bcprov)
+    api(libs.bcpkix)
     api(libs.commonmark)
     api(libs.jgit)
     api(libs.jgit.sshd) { exclude(group = "*", module = "sshd-osgi") }
@@ -120,7 +152,7 @@ dependencies {
     api(libs.ini4j)
     api(libs.restart4j)
     api(libs.exposed.core)
-    api(libs.exposed.crypt)
+    api(libs.exposed.crypt) { exclude(group = "commons-logging", module = "commons-logging") }
     api(libs.exposed.jdbc)
     api(libs.sqlite)
     api(libs.jug)
@@ -235,6 +267,11 @@ val buildFreeRdpMacos by tasks.registering(Exec::class) {
 }
 
 tasks.named<JavaExec>("run") {
+    if (localJavaHome != null) {
+        val javaBin = File(localJavaHome, if (os.isWindows) "bin/java.exe" else "bin/java")
+        javaLauncher.set(null as JavaLauncher?)
+        executable(javaBin.absolutePath)
+    }
     if (os.isMacOsX) {
         dependsOn(buildFreeRdpMacos)
         systemProperty("termora.freerdp.path", freeRdpMacosDirectory.get().file("bin/sdl-freerdp").asFile.absolutePath)
@@ -272,6 +309,11 @@ tasks.processResources {
 
 tasks.test {
     useJUnitPlatform()
+    if (localJavaHome != null) {
+        val javaBin = File(localJavaHome, if (os.isWindows) "bin/java.exe" else "bin/java")
+        javaLauncher.set(null as JavaLauncher?)
+        executable(javaBin.absolutePath)
+    }
 }
 
 tasks.jar {
@@ -443,7 +485,7 @@ tasks.register<Exec>("jlink") {
     )
 
     commandLine(
-        "${Jvm.current().javaHome}/bin/jlink",
+        "${configuredJavaHome}/bin/jlink",
         "--verbose",
         "--strip-java-debug-attributes",
         "--strip-native-commands",
@@ -461,7 +503,7 @@ tasks.register<Exec>("jlink") {
         val includeAotLauncher = (os.isWindows && !isAppx) || (os.isLinux && !isDeb)
         if (includeAotLauncher) {
             val executable = if (os.isWindows) "java.exe" else "java"
-            val source = FileUtils.getFile(Jvm.current().javaHome, "bin", executable)
+            val source = FileUtils.getFile(configuredJavaHome, "bin", executable)
             val target = layout.buildDirectory.file("jlink/bin/$executable").get().asFile
             FileUtils.copyFile(source, target)
             if (os.isLinux && !target.setExecutable(true, false)) {
@@ -520,7 +562,8 @@ tasks.register<Exec>("jpackage") {
         options.add("--enable-native-access=ALL-UNNAMED")
         options.add("-splash:${'$'}APPDIR/termora-splash.png")
     }
-    val arguments = mutableListOf("${Jvm.current().javaHome}/bin/jpackage")
+
+    val arguments = mutableListOf("${configuredJavaHome}/bin/jpackage")
     arguments.addAll(listOf("--runtime-image", "${buildDir}/jlink"))
     arguments.addAll(listOf("--name", project.name.uppercaseFirstChar()))
     arguments.addAll(listOf("--app-version", appVersion))

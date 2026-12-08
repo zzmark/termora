@@ -8,8 +8,8 @@ env:
   # 只有发布版本时才需要公证
   TERMORA_MAC_NOTARY: "${{ startsWith(github.event.head_commit.message, 'release: ') && github.repository == 'TermoraDev/termora' }}"
   TERMORA_MAC_NOTARY_KEYCHAIN_PROFILE: ${{ secrets.TERMORA_MAC_NOTARY_KEYCHAIN_PROFILE }}
-  JBR_MAJOR: 25.0.2
-  JBR_PATCH: b329.111
+  JBR_MAJOR: 25.0.5.1
+  JBR_PATCH: b635.117
 
 jobs:
   build:
@@ -70,7 +70,7 @@ jobs:
         with:
           distribution: 'jdkfile'
           jdkFile: ${{ runner.temp }}/java_package.tar.gz
-          java-version: '21.0.7'
+          java-version: '25.0.5'
 
       - uses: actions/cache@v4
         with:

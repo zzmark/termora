@@ -18,7 +18,7 @@
 
 ## 构建与测试
 
-统一使用仓库自带 Gradle Wrapper（Windows 用 `.\gradlew.bat`，macOS/Linux 用 `./gradlew`），需要 JDK/JBR 25（推荐 JetBrains Runtime）；完整构建说明见 [`docs/development/build.md`](docs/development/build.md)。
+统一使用仓库自带 Gradle Wrapper（Windows 用 `.\gradlew.bat`，macOS/Linux 用 `./gradlew`），需要 JDK/JBR 25（推荐 JetBrains Runtime，支持通过根目录 `.gitignore` 忽略的 `local.properties` 指定本地 `java.home` / `JAVA_HOME`）；完整构建说明见 [`docs/development/build.md`](docs/development/build.md)。
 
 ```sh
 ./gradlew :run

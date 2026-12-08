@@ -261,3 +261,15 @@ https://github.com/semver4j/semver4j/blob/main/LICENSE
 dom4j
 Plexus (https://dom4j.github.io)
 https://github.com/dom4j/dom4j/blob/master/LICENSE
+
+bcprov-jdk18on
+Bouncy Castle Licence
+https://www.bouncycastle.org/about/license/
+
+bcpkix-jdk18on
+Bouncy Castle Licence
+https://www.bouncycastle.org/about/license/
+
+bcutil-jdk18on
+Bouncy Castle Licence
+https://www.bouncycastle.org/about/license/

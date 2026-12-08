@@ -6,6 +6,7 @@ import app.termora.Host
 import app.termora.Options
 import org.apache.sshd.client.ClientBuilder
 import org.apache.sshd.common.kex.KexProposalOption
+import org.apache.sshd.common.util.security.SecurityUtils
 import kotlin.test.*
 
 class SshAlgorithmsTest {
@@ -109,22 +110,32 @@ class SshAlgorithmsTest {
     }
 
     @Test
+    fun `bouncycastle is registered and post-quantum KEX algorithms are available`() {
+        assertTrue(SecurityUtils.isBouncyCastleRegistered())
+
+        val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.KeyExchange)
+        assertTrue("mlkem768x25519-sha256" in catalog.available)
+        assertTrue("sntrup761x25519-sha512@openssh.com" in catalog.available)
+        assertTrue("mlkem768x25519-sha256" in catalog.minaDefaults)
+        assertTrue("sntrup761x25519-sha512@openssh.com" in catalog.minaDefaults)
+    }
+
+    @Test
     fun `uncustomized stale snapshot shows live defaults and is discarded from saved overrides`() {
         val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.KeyExchange)
         val defaultPolicy = catalog.defaultPolicy()
-        val droppedAlgorithm = defaultPolicy.normal.first()
-        val staleNormal = defaultPolicy.normal.drop(1)
+        val preBcNormal = defaultPolicy.normal.filterNot { it.startsWith("mlkem") || it.startsWith("sntrup761") }
         val extras = mapOf(
             SshAlgorithms.CUSTOMIZED_KEY to "false",
             SshAlgorithmCategory.KeyExchange.policyKey to SshAlgorithms.encodePolicy(
-                SshAlgorithmPolicy(normal = staleNormal, warn = defaultPolicy.warn)
+                SshAlgorithmPolicy(normal = preBcNormal, warn = defaultPolicy.warn)
             ),
         )
 
         assertFalse(SshAlgorithms.isCustomized(extras))
         val resolved = SshAlgorithms.policy(SshAlgorithmCategory.KeyExchange, extras)
         assertEquals(defaultPolicy, resolved)
-        assertTrue(droppedAlgorithm in resolved.normal)
+        assertTrue("mlkem768x25519-sha256" in resolved.normal)
         assertTrue(SshAlgorithms.savedCustomPolicies(extras).isEmpty())
     }
 
@@ -159,21 +170,21 @@ class SshAlgorithmsTest {
     }
 
     @Test
-    fun `customized stale policy keeps newly added default algorithms disabled`() {
+    fun `customized pre-BC policy keeps newly added post-quantum algorithms disabled`() {
         val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.KeyExchange)
         val defaultPolicy = catalog.defaultPolicy()
-        val newlyAddedAlgorithm = defaultPolicy.normal.first()
-        val staleNormal = defaultPolicy.normal.drop(1)
+        val preBcNormal = defaultPolicy.normal.filterNot { it.startsWith("mlkem") || it.startsWith("sntrup761") }
         val extras = mapOf(
             SshAlgorithms.CUSTOMIZED_KEY to "true",
             SshAlgorithmCategory.KeyExchange.policyKey to SshAlgorithms.encodePolicy(
-                SshAlgorithmPolicy(normal = staleNormal, warn = defaultPolicy.warn)
+                SshAlgorithmPolicy(normal = preBcNormal, warn = defaultPolicy.warn)
             ),
         )
 
         val resolved = SshAlgorithms.policy(SshAlgorithmCategory.KeyExchange, extras)
-        assertTrue(newlyAddedAlgorithm in resolved.disabled)
-        assertFalse(newlyAddedAlgorithm in resolved.enabled())
+        assertTrue("mlkem768x25519-sha256" in resolved.disabled)
+        assertTrue("sntrup761x25519-sha512@openssh.com" in resolved.disabled)
+        assertFalse("mlkem768x25519-sha256" in resolved.enabled())
     }
 
     @Test

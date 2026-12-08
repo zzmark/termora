@@ -57,10 +57,37 @@ tasks.named("build") {
     dependsOn("copy-dependencies")
 }
 
+fun resolveLocalJavaHome(rootDir: java.io.File): java.io.File? {
+    val file = rootDir.resolve("local.properties")
+    if (!file.isFile) return null
+    for (rawLine in file.readLines()) {
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith("#") || line.startsWith("!")) continue
+        val sep = line.indexOf('=')
+        if (sep <= 0) continue
+        val key = line.substring(0, sep).trim()
+        if (!key.equals("java.home", ignoreCase = true) && !key.equals("JAVA_HOME", ignoreCase = true)) continue
+        var value = line.substring(sep + 1).trim()
+        if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+            if (value.length >= 2) value = value.substring(1, value.length - 1)
+        }
+        value = value.replace("\\\\", "\\").trim()
+        if (value.isBlank()) return null
+        val dir = java.io.File(value)
+        if (!dir.isDirectory) {
+            throw GradleException("Configured java.home in local.properties does not exist: ${dir.absolutePath}")
+        }
+        return dir
+    }
+    return null
+}
+
 tasks.register<JavaExec>("run-plugin") {
     dependsOn("build")
 
-    setExecutable("${System.getProperty("java.home")}/bin/java")
+    val pluginJavaHome = resolveLocalJavaHome(rootProject.projectDir)?.absolutePath ?: System.getProperty("java.home")
+    val javaBin = if (os.isWindows) "$pluginJavaHome/bin/java.exe" else "$pluginJavaHome/bin/java"
+    setExecutable(javaBin)
     mainClass.set("app.termora.MainKt")
     classpath = files(compileClasspathConfiguration, runtimeClasspathConfiguration, runtimeCompileOnly)
     workingDir = rootProject.layout.projectDirectory.asFile

@@ -1,52 +1,53 @@
 [versions]
-kotlin = "2.3.10"
-slf4j = "2.0.17"
-pty4j = "0.13.10"
-tinylog = "2.7.0"
+kotlin = "2.4.21"
+slf4j = "2.0.20"
+pty4j = "0.14.0"
+tinylog = "2.8.1"
 kotlinx-coroutines = "1.11.0"
-flatlaf = "3.7.1"
-kotlinx-serialization-json = "1.9.0"
-commons-codec = "1.22.0"
-commons-lang3 = "3.20.0"
+flatlaf = "3.8"
+kotlinx-serialization-json = "1.13.0"
+commons-codec = "1.23.0"
+commons-lang3 = "3.22.0"
 commons-csv = "1.14.1"
 commons-net = "3.13.0"
 commons-text = "1.15.0"
 commons-compress = "1.28.0"
-aircompressor = "3.13"
+aircompressor = "3.17"
 commons-vfs2 = "2.10.0"
 swingx = "1.6.5-1"
 jgoodies-forms = "1.9.0"
 jfa = "1.2.0"
-oshi = "6.9.3"
-versioncompare = "1.4.1"
+oshi = "6.12.0"
+versioncompare = "1.5.0"
 jna = "5.19.1"
 jSystemThemeDetector = "3.9.1"
-commons-io = "2.21.0"
-jbr-api = "17.1.10.1"
-hutool = "5.8.40"
-jsch = "2.27.3"
-okhttp = "5.4.0"
-sshj = "0.39.0"
-sshd-core = "2.15.0"
-jgit = "7.4.0.202509020913-r"
-commonmark = "0.28.0"
+commons-io = "2.22.0"
+jbr-api = "1.12.0"
+hutool = "5.8.48"
+jsch = "2.28.9"
+okhttp = "5.5.1"
+sshj = "0.41.2"
+sshd = "2.20.1"
+jgit = "7.8.1.202611041320-r"
+commonmark = "0.33.0"
 jnafilechooser = "1.1.2"
 xodus = "2.0.1"
 bip39 = "1.0.9"
 colorpicker = "2.0.1"
-rhino = "1.9.0"
-delight-rhino-sandbox = "0.2.1"
-testcontainers = "2.0.4"
+rhino = "1.9.2"
+delight-rhino-sandbox = "0.2.5"
+testcontainers = "2.0.5"
 jSerialComm = "2.11.4"
 ini4j = "0.5.5-2"
 restart4j = "0.0.1"
 eddsa = "0.3.0"
-exposed = "1.1.0"
-h2 = "2.3.232"
-sqlite = "3.53.2.0"
+bouncycastle = "1.87"
+exposed = "1.6.1"
+h2 = "2.5.252"
+sqlite = "3.54.1.0"
 jug = "5.2.0"
-semver4j = "6.0.0"
-jsvg = "2.1.0"
+semver4j = "6.1.0"
+jsvg = "2.2.0"
 dom4j = "2.2.0"
 
 [libraries]
@@ -82,13 +83,16 @@ jfa = { module = "de.jangassen:jfa", version.ref = "jfa" }
 oshi-core = { module = "com.github.oshi:oshi-core", version.ref = "oshi" }
 commons-io = { module = "commons-io:commons-io", version.ref = "commons-io" }
 restart4j = { module = "com.github.hstyi:restart4j", version.ref = "restart4j" }
-jbr-api = { module = "com.jetbrains:jbr-api", version.ref = "jbr-api" }
+jbr-api = { module = "org.jetbrains.runtime:jbr-api", version.ref = "jbr-api" }
 hutool = { module = "cn.hutool:hutool-all", version.ref = "hutool" }
 jsch = { module = "com.github.mwiede:jsch", version.ref = "jsch" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okhttp-logging = { module = "com.squareup.okhttp3:logging-interceptor", version.ref = "okhttp" }
 sshj = { module = "com.hierynomus:sshj", version.ref = "sshj" }
-sshd-core = { module = "org.apache.sshd:sshd-core", version.ref = "sshd-core" }
+sshd-core = { module = "org.apache.sshd:sshd-core", version.ref = "sshd" }
+sshd-sftp = { module = "org.apache.sshd:sshd-sftp", version.ref = "sshd" }
+bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+bcpkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
 jgit = { module = "org.eclipse.jgit:org.eclipse.jgit", version.ref = "jgit" }
 commonmark = { module = "org.commonmark:commonmark", version.ref = "commonmark" }
 jgit-sshd = { module = "org.eclipse.jgit:org.eclipse.jgit.ssh.apache", version.ref = "jgit" }

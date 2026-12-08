@@ -3,8 +3,8 @@ name: Linux
 on: [ push, pull_request ]
 
 env:
-  JBR_MAJOR: 25.0.2
-  JBR_PATCH: b329.111
+  JBR_MAJOR: 25.0.5.1
+  JBR_PATCH: b635.117
 
 jobs:
   build:
@@ -26,9 +26,16 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-gradlexyz-
 
-      - name: Set dynamic DOCKER_NAME
+      - name: Build JBR Docker image
         run: |
-          echo "DOCKER_NAME=hstyi/jbr:${{ env.JBR_MAJOR }}${{ env.JBR_PATCH }}" >> $GITHUB_ENV
+          IMAGE="termora-jbr:${{ env.JBR_MAJOR }}${{ env.JBR_PATCH }}"
+          docker build \
+            --build-arg JBR_MAJOR="${{ env.JBR_MAJOR }}" \
+            --build-arg JBR_PATCH="${{ env.JBR_PATCH }}" \
+            -t "$IMAGE" \
+            -f src/test/resources/deb/Dockerfile \
+            src/test/resources/deb
+          echo "DOCKER_NAME=$IMAGE" >> $GITHUB_ENV
 
       - name: Create docker-run.sh helper script
         shell: bash
