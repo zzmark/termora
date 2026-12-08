@@ -7,6 +7,8 @@
 | 类别 | 说明 | 详细文档 |
 | --- | --- | --- |
 | 主密码与 SSH-Agent 解锁 | 使用 PBKDF2-HMAC-SHA512（210k）或本地 `ssh-agent` 签名派生密钥，AES-256-GCM 整体加密 `DbSecret`；支持两阶段解锁框与免密解锁回退 | [主密码机制](features/master-password.md) |
+| Windows 内嵌 RDP 客户端 | 基于 .NET Framework WinForms 集成原生 MSTSC ActiveX 宿主（`mstscax`），支持内嵌/外部切换、显示与重定向设置、右键连接信息浮窗与独立全屏窗口 | [RDP 主机设置](features/rdp.md) |
+| RDP 代理与 SSH 跳板机 | 支持 HTTP `CONNECT`、SOCKS5 代理以及单跳/多跳 SSH 跳板机本地 TCP 转发 | [RDP 主机设置](features/rdp.md) |
 | SSH 终端系统状态栏 | 底部单行状态栏展示主机、CPU 及 32 次采样历史、内存、网络上传/下载、当前用户与存储挂载点，共享短期 Exec 采集，支持右键复制、模块显隐与开关 | [SSH 系统状态栏](features/ssh-system-status.md) |
 | SSH 算法策略与连接诊断 | 按主机配置 SSH 版本与五类算法三段策略（正常/警告/禁用），未自定义时展示实时默认列表并仅持久化真实自定义策略；认证前弱算法弹窗确认，普通模式输出明确 KEX 失败原因，统一 Debug 开关查看完整握手提议 | [SSH 算法策略与诊断](features/ssh-algorithms.md) |
 | 自定义终端主题 | 「设置 → 主题颜色」基于 `Custom Light`/`Custom Dark` 基底复制、重命名、删除、重置与编辑 24 项颜色，修改后热重载生效并联动外观设置 | [自定义终端主题](features/custom-themes.md) |
@@ -18,6 +20,7 @@
 
 - **鼠标中键关闭标签页**：在终端标签页栏支持点击鼠标中键关闭可关闭标签页。
 - **退出确认条件优化**：关闭最后一个主窗口且当前没有已打开的连接标签页（含远端文件传输页与独立连接窗口）时跳过退出确认。详见 [退出确认](features/exit-confirmation.md)。
+- **Windows 外部 RDP 密码加密改造**：外部 `mstsc.exe` 模式改用 Windows DPAPI（`Crypt32Util.cryptProtectData`）加密 `.rdp` 密码，移除 PowerShell 转换与剪贴板中转明文密码。
 - **macOS 渲染与弹窗释放修复**：开发运行与打包参数禁用 Metal 渲染（`-Dsun.java2d.metal=false`，规避 JBR-9171 窗口假死），并在 `MasterPasswordUnlockDialog.unlock()` 结束后调用 `dispose()` 释放原生 peer。详见 [主密码机制](features/master-password.md)。
 
 ## 3. 删减与行为变更
@@ -33,6 +36,6 @@
 ## 4. 构建、依赖与测试调整
 
 - **本地一键构建脚本与仓库规范**：新增 [`build.ps1`](../build.ps1)（Windows）和 [`build.sh`](../build.sh)（macOS/Linux），当前均仅构建主程序；新增 [`AGENTS.md`](../AGENTS.md)。详见 [本地构建与打包](development/build.md)。
-- **Gradle 与依赖清理**：`build.gradle.kts` 将主程序 JAR 输出目录分离至 `build/main-jar/`，由 `copy-dependencies` 统一复制进 `build/libs/`；Windows（非 AppX）与 Linux（非 DEB）在 `jlink` 阶段额外复制 `java(.exe)` 供 AOT 探测；移除 `mixpanel` 依赖并同步更新 `gradle/libs.versions.toml` 与 `THIRDPARTY`。
+- **Gradle 与依赖清理**：`build.gradle.kts` 将主程序 JAR 输出目录分离至 `build/main-jar/`，由 `copy-dependencies` 统一复制进 `build/libs/`，新增 `compileRdpActiveXHost` 编译 `RdpActiveXHost.cs`；Windows（非 AppX）与 Linux（非 DEB）在 `jlink` 阶段额外复制 `java(.exe)` 供 AOT 探测；移除 `mixpanel` 依赖并同步更新 `gradle/libs.versions.toml` 与 `THIRDPARTY`。
 - **Windows Wrapper 调整**：`gradlew.bat` 默认启用 `CHCP 65001` 与 `--enable-native-access=ALL-UNNAMED`。
 - **SSH 集成测试镜像自构建**：`SSHDTest` 改为通过 Testcontainers 从 `src/test/resources/sshd` 自动构建 Dockerfile 镜像，不再依赖预先手动构建的本地 `sshd` 镜像。

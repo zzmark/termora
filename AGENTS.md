@@ -6,7 +6,8 @@
 
 | 路径 | 职责说明 |
 | --- | --- |
-| `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板与内置协议核心模块（`masterpassword` / `aot`） |
+| `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板、内置协议与核心定制模块（SSH / RDP / `masterpassword` / `aot`） |
+| `src/main/csharp/RdpActiveXHost.cs` | Windows 原生 MSTSC ActiveX 宿主源码（构建期由本机 `csc.exe` 编译打包） |
 | `src/main/resources/` | 图标资源、`scripts/system-status.sh` 与 `i18n/messages*.properties` |
 | `src/test/kotlin/`、`src/test/resources/` | JUnit 5 + Kotlin Test 单测及 Testcontainers Dockerfile（如 `sshd/`） |
 | `plugins/` | 保留的自定义插件目录（已移除上游受限许可的 14 个内置插件），接入方式见 [`plugins/README.md`](plugins/README.md) |
@@ -29,7 +30,7 @@
 - **本地打包**：Windows 执行 `.\build.ps1`（仅产便携 ZIP）；macOS / Linux 执行 `./build.sh`。当前已移除上游受限许可插件，默认打包脚本仅构建主程序；若后续在 `plugins/` 添加自研插件并将产物输出至 `build/plugins/`，`:run` 与 `:jpackage` 会自动加载/打包。
 - **JAR 输出隔离**：`tasks.jar` 输出到 `build/main-jar/`，再由 `copy-dependencies` 复制进 `build/libs/`；不要改回 `build/libs/`，避免与依赖复制任务的输出目录冲突。
 - **运行时重建**：`jlink` 要求输出目录不存在，重复生成前需先执行 `clean`。
-- **平台打包调整**：Windows `packOnWindows` 已停用 `iscc`（Inno Setup）EXE 安装包生成。
+- **平台原生编译**：Windows `processResources` 依赖本机 .NET Framework 4.0 `csc.exe`，`packOnWindows` 已停用 `iscc`。
 - **测试前提**：`SSHDTest` / `SFTPTest` 通过 Testcontainers 自动从 `src/test/resources/sshd` 构建镜像（需可用容器运行时）；`ExitConfirmationTest` 依赖桌面环境，无头环境会自动跳过。
 - **依赖治理**：新增依赖须同步更新 `gradle/libs.versions.toml` 与 `THIRDPARTY`，并通过 `:check-license` 检查。
 

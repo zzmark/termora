@@ -4,6 +4,7 @@
 
 - **JDK**：JDK/JBR 25（`build.gradle.kts` 配置了 Java 25 toolchain，开发建议优先使用 JetBrains Runtime）。
 - **打包工具**：`zip` 与 `unzip`（用于 `:dist` 生成最终压缩产物）。
+- **Windows**：本机 .NET Framework 4.0 `csc.exe`（默认路径为 `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`），用于在 `processResources` 阶段编译嵌入式 RDP 宿主 `src/main/csharp/RdpActiveXHost.cs`。
 
 ## Windows 构建（`./build.ps1`）
 
