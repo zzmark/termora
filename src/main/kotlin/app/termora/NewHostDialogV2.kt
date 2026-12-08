@@ -257,6 +257,7 @@ class NewHostDialogV2(
                 remark = host.remark,
                 options = host.options.copy(extras = extras, tags = tags, color = editHost.options.color),
                 tunnelings = host.tunnelings,
+                updateDate = maxOf(System.currentTimeMillis(), editHost.updateDate + 1),
             )
         }
 
