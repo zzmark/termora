@@ -6,7 +6,7 @@
 
 | 路径 | 职责说明 |
 | --- | --- |
-| `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板与内置协议核心模块（`masterpassword`） |
+| `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板与内置协议核心模块（`masterpassword` / `aot`） |
 | `src/main/resources/` | 图标、打包模板与 `i18n/messages*.properties` |
 | `src/test/kotlin/`、`src/test/resources/` | JUnit 5 + Kotlin Test 单测及 Testcontainers Dockerfile（如 `sshd/`） |
 | `plugins/` | 保留的自定义插件目录（已移除上游受限许可的 14 个内置插件），接入方式见 [`plugins/README.md`](plugins/README.md) |
@@ -36,6 +36,7 @@
 
 - **启动与数据库无死锁**：`DatabaseManager.init` 在 `ApplicationScope.getOrCreate` 锁内执行；`DatabaseSecret.getInstance(database)` 不可包在外层 `transaction {}` 中，启动解锁路径必须直接传入 `database` 操作 `UnsafeSettingRepository`，禁止调用 `DatabaseManager.getInstance()`。
 - **macOS 渲染与窗口释放**：开发运行与打包参数保持 `-Dsun.java2d.metal=false`（规避 JBR-9171 窗口假死），不要切回 `true`；启动期临时弹窗（如 `MasterPasswordUnlockDialog`）关闭后必须在 `finally` 调用 `dispose()` 释放原生 peer。
+- **AOT Cache 安全边界**：仅在可写便携布局（`AppLayout.Zip` / `AppLayout.TarGz`）改写主 `.cfg`；AppX、DEB、AppImage 和签名后的 macOS `.app` 必须跳过。
 - **代码风格与国际化**：遵循 `kotlin.code.style=official`（4 空格缩进）及现有 Swing/协程写法，不擅自引入新格式化工具；新增或修改界面文案时至少同步补齐 `messages.properties`、`messages_zh_CN.properties`、`messages_zh_TW.properties`。
 
 ## 文档与提交约定

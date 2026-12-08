@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 主密码与 SSH-Agent 解锁 | 使用 PBKDF2-HMAC-SHA512（210k）或本地 `ssh-agent` 签名派生密钥，AES-256-GCM 整体加密 `DbSecret`；支持两阶段解锁框与免密解锁回退 | [主密码机制](features/master-password.md) |
 | 自定义终端主题 | 「设置 → 主题颜色」基于 `Custom Light`/`Custom Dark` 基底复制、重命名、删除、重置与编辑 24 项颜色，修改后热重载生效并联动外观设置 | [自定义终端主题](features/custom-themes.md) |
+| 自动 AOT Cache 加速 | 为 Windows ZIP 与 Linux tar.gz 自动探测并维护 JDK 25 AOT Cache 生命周期，异常或创建失败自动熔断回退 | [自动 AOT Cache](features/aot-cache.md) |
 
 ## 2. 增强与修复
 
@@ -26,5 +27,6 @@
 ## 4. 构建、依赖与测试调整
 
 - **本地一键构建脚本与仓库规范**：新增 [`build.ps1`](../build.ps1)（Windows）和 [`build.sh`](../build.sh)（macOS/Linux），当前均仅构建主程序；新增 [`AGENTS.md`](../AGENTS.md)。详见 [本地构建与打包](development/build.md)。
-- **Gradle 与依赖清理**：`build.gradle.kts` 将主程序 JAR 输出目录分离至 `build/main-jar/`，由 `copy-dependencies` 统一复制进 `build/libs/`；移除 `mixpanel` 依赖并同步更新 `gradle/libs.versions.toml` 与 `THIRDPARTY`。
+- **Gradle 与依赖清理**：`build.gradle.kts` 将主程序 JAR 输出目录分离至 `build/main-jar/`，由 `copy-dependencies` 统一复制进 `build/libs/`；Windows（非 AppX）与 Linux（非 DEB）在 `jlink` 阶段额外复制 `java(.exe)` 供 AOT 探测；移除 `mixpanel` 依赖并同步更新 `gradle/libs.versions.toml` 与 `THIRDPARTY`。
+- **Windows Wrapper 调整**：`gradlew.bat` 默认启用 `CHCP 65001` 与 `--enable-native-access=ALL-UNNAMED`。
 - **SSH 集成测试镜像自构建**：`SSHDTest` 改为通过 Testcontainers 从 `src/test/resources/sshd` 自动构建 Dockerfile 镜像，不再依赖预先手动构建的本地 `sshd` 镜像。
