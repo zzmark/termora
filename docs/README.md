@@ -10,7 +10,7 @@
 | 文档 | 内容说明 |
 | --- | --- |
 | [主密码与 SSH-Agent 解锁](features/master-password.md) | 本地数据库 `aes-secret` 保护、主密码与 `ssh-agent` 签名派生解锁及线程安全时序 |
-| [RDP 主机设置与客户端](features/rdp.md) | Windows `mstscax`/`mstsc.exe` 客户端、显示设置、连接浮窗、全屏、代理及跳板机 |
+| [RDP 主机设置与客户端](features/rdp.md) | Windows `mstscax`/`mstsc.exe` 与 macOS 内置 FreeRDP 客户端、显示设置、连接浮窗、全屏、代理及跳板机 |
 | [SSH 算法策略与连接诊断](features/ssh-algorithms.md) | SSH 版本与三段算法优先级策略、弱算法认证前警告、连接阶段事件与 Debug 握手诊断 |
 | [SSH 终端系统状态栏](features/ssh-system-status.md) | 底部紧凑状态栏、CPU/内存/网络/用户/存储采样、右键操作与开关控制 |
 | [终端录制与回放](features/terminal-recording.md) | Asciinema 录制与键盘事件选项、日志浏览器回放（v2/v3）及后台 zstd 压缩与恢复 |
@@ -23,6 +23,7 @@
 | 文档 | 内容说明 |
 | --- | --- |
 | [本地构建与打包](development/build.md) | Windows/macOS/Linux 构建脚本、Gradle 任务、运行与测试要求 |
+| [macOS 内置 FreeRDP 客户端构建](development/freerdp-macos.md) | FreeRDP 3.34.1 补丁、Homebrew 依赖打包、Mach-O 重写与许可收集 |
 | [Windows ZIP 冷启动基线](development/startup-baseline.md) | 启动阶段探针、`Measure-TermoraStartup.ps1` 冷启动采集脚本与静态启动画面 |
 
 ## 其他记录

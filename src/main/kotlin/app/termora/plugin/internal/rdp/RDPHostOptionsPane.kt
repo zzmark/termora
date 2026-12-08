@@ -23,11 +23,14 @@ import javax.swing.*
 internal open class RDPHostOptionsPane(private val accountOwner: AccountOwner) : OptionsPane() {
     protected val generalOption = GeneralOption()
     protected val proxyOption = BasicProxyOption()
-    private val rdpOption = if (SystemInfo.isWindows) RDPDisplayOption() else null
-    private val jumpHostsOption = if (SystemInfo.isWindows) JumpHostsOption().apply {
+    private val rdpOption = if (SystemInfo.isWindows || SystemInfo.isMacOS) {
+        RDPDisplayOption(freeRdp = SystemInfo.isMacOS)
+    } else null
+    private val jumpHostsOption = if (SystemInfo.isWindows || SystemInfo.isMacOS) JumpHostsOption().apply {
         filter = { it.protocol.equals(SSHProtocolProvider.PROTOCOL, ignoreCase = true) }
     } else null
     private var savedJumpHosts = emptyList<String>()
+    private var savedExtras = emptyMap<String, String>()
     protected val owner: Window get() = SwingUtilities.getWindowAncestor(this)
 
     init {
@@ -47,9 +50,23 @@ internal open class RDPHostOptionsPane(private val accountOwner: AccountOwner) :
         var authentication = Authentication.Companion.No
         var proxy = Proxy.Companion.No
         val authenticationType = generalOption.authenticationTypeComboBox.selectedItem as AuthenticationType
-        val rdpExtras = rdpOption?.getSettings(
+        val connectionMethod = if (SystemInfo.isWindows) {
             RDPConnectionMethod.entries[generalOption.connectionMethodComboBox.selectedIndex]
-        )?.toExtras() ?: mapOf(RDPSettings.DESKTOP to generalOption.desktopTextField.text.trim())
+        } else {
+            RDPSettings.fromExtras(savedExtras).connectionMethod
+        }
+        val rdpExtras = savedExtras.toMutableMap().apply {
+            putAll(
+                rdpOption?.getSettings(connectionMethod)?.toExtras()
+                    ?: mapOf(RDPSettings.DESKTOP to generalOption.desktopTextField.text.trim())
+            )
+            // macOS always uses FreeRDP; retain the connection choice used on Windows.
+            if (!SystemInfo.isWindows) {
+                val savedMethod = savedExtras["rdp.connectionMethod"]
+                if (savedMethod == null) remove("rdp.connectionMethod")
+                else put("rdp.connectionMethod", savedMethod)
+            }
+        }
 
         if (authenticationType == AuthenticationType.Password) {
             authentication = authentication.copy(
@@ -98,6 +115,7 @@ internal open class RDPHostOptionsPane(private val accountOwner: AccountOwner) :
             generalOption.passwordTextField.text = host.authentication.password
         }
         val desktop = host.options.extras[RDPSettings.DESKTOP].orEmpty()
+        savedExtras = host.options.extras.toMap()
         savedJumpHosts = host.options.jumpHosts
         if (jumpHostsOption != null && savedJumpHosts.isNotEmpty()) {
             val hosts = HostManager.getInstance().hosts().associateBy { it.id }
@@ -338,6 +356,9 @@ internal open class RDPHostOptionsPane(private val accountOwner: AccountOwner) :
                     if (SystemInfo.isWindows) {
                         add("${I18n.getString("termora.new-host.rdp.connection-method")}:").xy(1, rows)
                         add(connectionMethodComboBox).xyw(3, rows, 5)
+                    } else if (SystemInfo.isMacOS) {
+                        add("${I18n.getString("termora.new-host.rdp.connection-method")}:").xy(1, rows)
+                        add(JLabel(I18n.getString("termora.new-host.rdp.connection-freerdp"))).xyw(3, rows, 5)
                     } else {
                         add("${I18n.getString("termora.new-host.rdp.resolution")}:").xy(1, rows)
                         add(desktopTextField).xyw(3, rows, 5)

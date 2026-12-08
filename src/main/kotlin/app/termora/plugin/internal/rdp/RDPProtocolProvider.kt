@@ -7,21 +7,15 @@ import com.formdev.flatlaf.util.SystemInfo
 import com.sun.jna.platform.win32.Crypt32Util
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.apache.commons.io.FileUtils
-import org.apache.commons.lang3.StringUtils
 import org.apache.commons.text.StringEscapeUtils
-import java.awt.datatransfer.DataFlavor
-import java.awt.datatransfer.StringSelection
-import java.net.URI
 import java.util.HexFormat
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
-import kotlin.time.Duration.Companion.seconds
 
 internal class RDPProtocolProvider private constructor() : GenericProtocolProvider {
     companion object {
@@ -46,8 +40,14 @@ internal class RDPProtocolProvider private constructor() : GenericProtocolProvid
             val settings = RDPSettings.fromExtras(host.options.extras)
             if (settings.connectionMethod == RDPConnectionMethod.MSTSCAX) return true
             launchMstsc(windowScope, host, settings)
+        } else if (SystemInfo.isMacOS) {
+            FreeRDPClient.getInstance().launch(host, windowScope.window)
         } else {
-            openRDP(windowScope, host)
+            OptionPane.showMessageDialog(
+                windowScope.window,
+                "Linux cannot connect to Windows Remote Server, Supported only for macOS and Windows",
+                messageType = JOptionPane.WARNING_MESSAGE
+            )
         }
         return false
     }
@@ -119,65 +119,4 @@ internal class RDPProtocolProvider private constructor() : GenericProtocolProvid
         }
     }
 
-    private fun openRDP(windowScope: WindowScope, host: Host) {
-        if (SystemInfo.isLinux) {
-            OptionPane.showMessageDialog(
-                windowScope.window,
-                "Linux cannot connect to Windows Remote Server, Supported only for macOS and Windows",
-                messageType = JOptionPane.WARNING_MESSAGE
-            )
-            return
-        }
-
-        if (SystemInfo.isMacOS) {
-            if (!FileUtils.getFile("/Applications/Windows App.app").exists()) {
-                val option = OptionPane.showConfirmDialog(
-                    windowScope.window,
-                    "If you want to connect to a Windows Remote Server, You have to install the Windows App",
-                    optionType = JOptionPane.OK_CANCEL_OPTION
-                )
-                if (option == JOptionPane.OK_OPTION) {
-                    Application.browse(URI.create("https://apps.apple.com/app/windows-app/id1295203466"))
-                }
-                return
-            }
-        }
-
-        val sb = StringBuilder()
-        sb.append("full address:s:").append(host.host).append(':').append(host.port).appendLine()
-        sb.append("username:s:").append(host.username).appendLine()
-        val desktop = host.options.extras[RDPSettings.DESKTOP]
-        if (desktop.isNullOrBlank().not()) {
-            val resolution = desktop.split("x")
-            if (resolution.size == 2) {
-                sb.append("use multimon:i:0").appendLine()
-                sb.append("screen mode id:i:1").appendLine()
-                sb.append("desktopwidth:i:").append(resolution.first()).appendLine()
-                sb.append("desktopheight:i:").append(resolution.last()).appendLine()
-
-                // macOS 上需要关闭动态分辨率，否则分辨率可能不生效
-                sb.append("dynamic resolution:i:0").appendLine()
-            }
-        }
-
-        if (host.authentication.type == AuthenticationType.Password) {
-            val password = host.authentication.password
-            val systemClipboard = windowScope.window.toolkit.systemClipboard
-            systemClipboard.setContents(StringSelection(password), null)
-            swingCoroutineScope.launch(Dispatchers.IO) {
-                delay(30.seconds)
-                if (systemClipboard.isDataFlavorAvailable(DataFlavor.stringFlavor)) {
-                    if (systemClipboard.getData(DataFlavor.stringFlavor) == password) {
-                        systemClipboard.setContents(StringSelection(StringUtils.EMPTY), null)
-                    }
-                }
-            }
-        }
-
-
-        val file = FileUtils.getFile(Application.getTemporaryDir(), randomUUID() + ".rdp")
-        file.writeText(sb.toString())
-        ProcessBuilder("open", file.absolutePath).start()
-
-    }
 }

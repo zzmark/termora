@@ -221,6 +221,26 @@ val compileRdpActiveXHost by tasks.registering(Exec::class) {
     )
 }
 
+val freeRdpMacosDirectory = layout.buildDirectory.dir("freerdp/macos")
+val buildFreeRdpMacos by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Build and bundle the macOS FreeRDP SDL client and its native dependencies"
+    onlyIf { os.isMacOsX }
+    inputs.files("scripts/build-freerdp-macos.sh", "scripts/bundle-freerdp-macos.py")
+    inputs.dir("scripts/patches")
+    inputs.dir("scripts/licenses")
+    inputs.property("architecture", arch.name)
+    outputs.dir(freeRdpMacosDirectory)
+    commandLine("bash", layout.projectDirectory.file("scripts/build-freerdp-macos.sh").asFile.absolutePath)
+}
+
+tasks.named<JavaExec>("run") {
+    if (os.isMacOsX) {
+        dependsOn(buildFreeRdpMacos)
+        systemProperty("termora.freerdp.path", freeRdpMacosDirectory.get().file("bin/sdl-freerdp").asFile.absolutePath)
+    }
+}
+
 tasks.processResources {
     from(layout.projectDirectory.file("LICENSE")) {
         into("app/termora/notices")
@@ -265,6 +285,12 @@ tasks.register<Copy>("copy-dependencies") {
     from(configurations.runtimeClasspath).into(dir)
     from(layout.projectDirectory.file("LICENSE")).into(dir)
     from(layout.projectDirectory.file("THIRDPARTY")).into(dir)
+    if (os.isMacOsX) {
+        dependsOn(buildFreeRdpMacos)
+        from(freeRdpMacosDirectory) {
+            into("dylib/freerdp")
+        }
+    }
     if (os.isWindows) {
         from(layout.projectDirectory.file("src/main/resources/icons/termora_256x256.png")) {
             rename { "termora-splash.png" }
@@ -391,11 +417,11 @@ tasks.register<Copy>("copy-dependencies") {
         // 对二进制签名
         if (os.isMacOsX) {
             Files.walk(dylib.toPath()).use { paths ->
-                for (path in paths) {
-                    if (Files.isRegularFile(path)) {
-                        signMacOSLocalFile(path.toFile())
-                    }
-                }
+                // The FreeRDP runtime includes license notices and a manifest alongside
+                // its executables. Only Mach-O files belong in the signing pass; sign dylibs first.
+                paths.filter { Files.isRegularFile(it) && isMachO(it) }
+                    .sorted(compareByDescending<java.nio.file.Path> { it.fileName.toString().endsWith(".dylib") })
+                    .forEach { signMacOSLocalFile(it.toFile()) }
             }
         }
     }
@@ -446,6 +472,18 @@ tasks.register<Exec>("jlink") {
 }
 
 tasks.register<Exec>("jpackage") {
+
+    if (os.isMacOsX) {
+        mustRunAfter("copy-dependencies")
+        doFirst {
+            val freerdpExecutable = layout.buildDirectory.file("libs/dylib/freerdp/bin/sdl-freerdp").get().asFile
+            if (!freerdpExecutable.isFile) {
+                throw GradleException(
+                    "Bundled FreeRDP executable missing at ${freerdpExecutable.absolutePath}; run :copy-dependencies first."
+                )
+            }
+        }
+    }
 
     val buildDir = layout.buildDirectory.get()
     val options = mutableListOf(
@@ -811,6 +849,31 @@ Terminal=false
 /**
  * macOS 对本地文件进行签名
  */
+fun isMachO(path: java.nio.file.Path): Boolean = Files.newInputStream(path).use { input ->
+    val header = input.readNBytes(8)
+    if (header.size < 4) return@use false
+    val magic = header.copyOfRange(0, 4).joinToString("") { "%02x".format(it) }
+    when (magic) {
+        "feedface", "cefaedfe", "feedfacf", "cffaedfe" -> true
+        "cafebabe", "bebafeca", "cafebabf", "bfbafeca" -> {
+            if (header.size < 8) return@use false
+            val nfatArch = if (magic == "cafebabe" || magic == "cafebabf") {
+                ((header[4].toInt() and 0xff) shl 24) or
+                    ((header[5].toInt() and 0xff) shl 16) or
+                    ((header[6].toInt() and 0xff) shl 8) or
+                    (header[7].toInt() and 0xff)
+            } else {
+                ((header[7].toInt() and 0xff) shl 24) or
+                    ((header[6].toInt() and 0xff) shl 16) or
+                    ((header[5].toInt() and 0xff) shl 8) or
+                    (header[4].toInt() and 0xff)
+            }
+            nfatArch in 1..16
+        }
+        else -> false
+    }
+}
+
 fun signMacOSLocalFile(file: File) {
     if (os.isMacOsX && macOSSign) {
         if (file.exists() && file.isFile) {

@@ -10,7 +10,7 @@ import java.awt.BorderLayout
 import java.awt.GridLayout
 import javax.swing.*
 
-internal class RDPDisplayOption : JPanel(BorderLayout()), OptionsPane.Option {
+internal class RDPDisplayOption(private val freeRdp: Boolean = false) : JPanel(BorderLayout()), OptionsPane.Option {
     val resolutionField = OutlineTextField(255).apply {
         placeholderText = "1920 × 1080"
         toolTipText = label("resolution-help")
@@ -19,7 +19,7 @@ internal class RDPDisplayOption : JPanel(BorderLayout()), OptionsPane.Option {
     private val resolutionMode = JComboBox(arrayOf(label("automatic"), label("fixed")))
     private val colorDepth = JComboBox(RDPSettings.colorDepths.map { label("bits-per-pixel", it) }.toTypedArray())
     private val desktopScale = JComboBox(RDPSettings.desktopScales.map {
-        if (it == 0) label("follow-local-scale") else "$it%"
+        if (it == 0) label(if (freeRdp) "client-default-scale" else "follow-local-scale") else "$it%"
     }.toTypedArray())
     private val smartSizing = JCheckBox(label("smart-sizing"))
     private val audioMode = JComboBox(arrayOf(label("audio-local"), label("audio-remote"), label("audio-off")))
@@ -37,15 +37,17 @@ internal class RDPDisplayOption : JPanel(BorderLayout()), OptionsPane.Option {
         }
         resolutionMode.addActionListener { updateResolutionField() }
         colorDepth.toolTipText = label("color-depth-help")
-        smartSizing.toolTipText = label("smart-sizing-help")
+        smartSizing.toolTipText = label(if (freeRdp) "smart-sizing-freerdp-help" else "smart-sizing-help")
         desktopScale.toolTipText = label("desktop-scale-help")
 
         val resources = JPanel(GridLayout(0, 2, 8, 0)).apply {
             add(clipboard)
-            add(microphone)
-            add(printers)
-            add(drives)
-            add(smartCards)
+            if (!freeRdp) {
+                add(microphone)
+                add(printers)
+                add(drives)
+                add(smartCards)
+            }
         }
         val margin = OptionsPane.FORM_MARGIN
         val form = FormBuilder.create()
@@ -105,6 +107,7 @@ internal class RDPDisplayOption : JPanel(BorderLayout()), OptionsPane.Option {
     private fun updateResolutionField() {
         resolutionField.isEnabled = resolutionMode.selectedIndex == 1
         resolutionField.outline = null
+        smartSizing.isEnabled = !freeRdp || resolutionMode.selectedIndex == 1
     }
 
     override fun getIcon(isSelected: Boolean): Icon = Icons.microsoftWindows

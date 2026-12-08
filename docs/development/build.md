@@ -5,6 +5,7 @@
 - **JDK**：JDK/JBR 25（`build.gradle.kts` 配置了 Java 25 toolchain，开发建议优先使用 JetBrains Runtime）。
 - **打包工具**：`zip` 与 `unzip`（用于 `:dist` 生成最终压缩产物）。
 - **Windows**：本机 .NET Framework 4.0 `csc.exe`（默认路径为 `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`），用于在 `processResources` 阶段编译嵌入式 RDP 宿主 `src/main/csharp/RdpActiveXHost.cs`。
+- **macOS**：Xcode Command Line Tools，以及 `create-dmg`、FreeRDP 构建所需的 Homebrew 依赖，详见 [macOS 内置 FreeRDP 构建说明](freerdp-macos.md)。
 
 ## Windows 构建（`./build.ps1`）
 
@@ -27,7 +28,7 @@
 
 在仓库根目录执行 `./build.sh`。脚本依次执行 `:check-license`、`classes -x test`、`:jar :copy-dependencies :jlink`、`:jpackage` 与 `:dist`。
 
-- **macOS**：开发运行与 `jpackage` 均默认传入 `-Dsun.java2d.metal=false`（规避 JBR-9171 导致的窗口画面假死）。
+- **macOS**：`run` 与 `copy-dependencies` 会自动触发 `:buildFreeRdpMacos`，将 `sdl-freerdp` 及其非系统依赖打入 `build/libs/dylib/freerdp`，并在签名阶段仅对 Mach-O 二进制文件执行签名。开发运行与 `jpackage` 均默认传入 `-Dsun.java2d.metal=false`（规避 JBR-9171 导致的窗口画面假死）。
 - **macOS / Linux AOT 支持**：Windows（非 AppX）与 Linux（非 DEB）在 `jlink` 阶段会额外复制 `java(.exe)` 到 `build/jlink/bin/`，供 [自动 AOT Cache](../features/aot-cache.md) 进行运行时探测。
 
 ## 本地运行与测试

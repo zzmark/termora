@@ -1,0 +1,22 @@
+--- a/client/SDL/SDL3/CMakeLists.txt
++++ b/client/SDL/SDL3/CMakeLists.txt
+@@ -19,6 +19,7 @@
+ set(MODULE_NAME "sdl3-freerdp")
+ 
+ find_package(SDL3 REQUIRED)
++find_package(SDL3_ttf REQUIRED)
+ 
+ find_package(Threads REQUIRED)
+ 
+@@ -142,9 +143,9 @@
+ )
+ 
+ if(NOT WITH_SDL_LINK_SHARED)
+-  list(APPEND LIBS SDL3::SDL3-static)
++  list(APPEND LIBS SDL3::SDL3-static SDL3_ttf::SDL3_ttf-static)
+ else()
+-  list(APPEND LIBS SDL3::SDL3)
++  list(APPEND LIBS SDL3::SDL3 SDL3_ttf::SDL3_ttf)
+ endif()
+ set_target_properties(SDL3::Headers PROPERTIES SYSTEM TRUE)
+ 

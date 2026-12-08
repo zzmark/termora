@@ -3,6 +3,7 @@ package app.termora
 import app.termora.actions.DataProviders
 import app.termora.database.DatabaseManager
 import app.termora.plugin.ExtensionManager
+import app.termora.plugin.internal.rdp.FreeRDPClient
 import app.termora.tlog.LogViewerTerminalTab
 import app.termora.transfer.TransportTerminalTab
 import com.formdev.flatlaf.ui.FlatNativeWindowsLibrary
@@ -162,7 +163,7 @@ class TermoraFrameManager : Disposable {
                 val detachedTabs = Window.getWindows().filterIsInstance<TerminalTabDialog>()
                     .filter { it.isDisplayable }
                     .mapNotNull { it.getData(DataProviders.TerminalTab) }
-                if (!hasOpenConnectionTabs(tabs + detachedTabs)) {
+                if (!hasOpenConnectionTabs(tabs + detachedTabs) && !FreeRDPClient.hasOpenConnections()) {
                     window.dispose()
                     return
                 }

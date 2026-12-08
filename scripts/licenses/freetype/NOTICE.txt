@@ -1,0 +1,5 @@
+This software is based in part on the work of the FreeType Team.
+https://freetype.org
+
+Termora distributes FreeType under the FreeType Project License (FTL).
+The original LICENSE.TXT and the complete FTL.TXT accompany this notice.

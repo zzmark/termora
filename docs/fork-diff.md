@@ -8,7 +8,8 @@
 | --- | --- | --- |
 | 主密码与 SSH-Agent 解锁 | 使用 PBKDF2-HMAC-SHA512（210k）或本地 `ssh-agent` 签名派生密钥，AES-256-GCM 整体加密 `DbSecret`；支持两阶段解锁框与免密解锁回退 | [主密码机制](features/master-password.md) |
 | Windows 内嵌 RDP 客户端 | 基于 .NET Framework WinForms 集成原生 MSTSC ActiveX 宿主（`mstscax`），支持内嵌/外部切换、显示与重定向设置、右键连接信息浮窗与独立全屏窗口 | [RDP 主机设置](features/rdp.md) |
-| RDP 代理与 SSH 跳板机 | 支持 HTTP `CONNECT`、SOCKS5 代理以及单跳/多跳 SSH 跳板机本地 TCP 转发 | [RDP 主机设置](features/rdp.md) |
+| macOS 内置 FreeRDP 客户端 | 随包编译打包打补丁的 FreeRDP 3.34.1（`sdl-freerdp`）及非系统动态库，独立窗口运行并支持 VideoToolbox H.264、动态显示、MacAudio 与管道传密 | [RDP 主机设置](features/rdp.md)、[macOS FreeRDP 构建](development/freerdp-macos.md) |
+| RDP 代理与 SSH 跳板机 | Windows（内嵌与外部）及 macOS FreeRDP 均支持 HTTP `CONNECT`、SOCKS5 代理以及单跳/多跳 SSH 跳板机本地 TCP 转发 | [RDP 主机设置](features/rdp.md) |
 | SSH 终端系统状态栏 | 底部单行状态栏展示主机、CPU 及 32 次采样历史、内存、网络上传/下载、当前用户与存储挂载点，共享短期 Exec 采集，支持右键复制、模块显隐与开关 | [SSH 系统状态栏](features/ssh-system-status.md) |
 | SSH 算法策略与连接诊断 | 按主机配置 SSH 版本与五类算法三段策略（正常/警告/禁用），未自定义时展示实时默认列表并仅持久化真实自定义策略；认证前弱算法弹窗确认，普通模式输出明确 KEX 失败原因，统一 Debug 开关查看完整握手提议 | [SSH 算法策略与诊断](features/ssh-algorithms.md) |
 | 终端录制与 zstd 压缩 | 支持 asciicast v3 录制与可选键盘输入录制、日志浏览器回放 v2/v3（倍速/暂停/进度跳转与控制序列隔离）、后台 zstd 压缩与重启恢复补压 | [终端录制与回放](features/terminal-recording.md) |
@@ -25,11 +26,13 @@
 - **退出确认条件优化**：关闭最后一个主窗口且当前没有已打开的连接标签页（含远端文件传输页与独立连接窗口）时跳过退出确认。详见 [退出确认](features/exit-confirmation.md)。
 - **主机属性保存更新修改时间**：在 `NewHostDialogV2` 保存已有主机属性时递增 `updateDate`，便于外部同步机制识别属性变更。
 - **Windows 外部 RDP 密码加密改造**：外部 `mstsc.exe` 模式改用 Windows DPAPI（`Crypt32Util.cryptProtectData`）加密 `.rdp` 密码，移除 PowerShell 转换与剪贴板中转明文密码。
+- **macOS FreeRDP 容错与错误日志**：补充子进程标准错误尾部日志与失败诊断提示，防止启动或异常退出静默丢失信息。
 - **macOS 渲染与弹窗释放修复**：开发运行与打包参数禁用 Metal 渲染（`-Dsun.java2d.metal=false`，规避 JBR-9171 窗口假死），并在 `MasterPasswordUnlockDialog.unlock()` 结束后调用 `dispose()` 释放原生 peer。详见 [主密码机制](features/master-password.md)。
 
 ## 3. 删减与行为变更
 
 - **Windows 安装包与官方分发渠道**：`build.gradle.kts` 的 `packOnWindows` 注释停用了 Inno Setup（`iscc`）`.exe` 安装包构建，Windows 本地打包只产出便携版 ZIP；上游 Homebrew、WinGet、Microsoft Store 与官方 GitHub Releases 渠道均对应原仓库版本，不适用于本 fork。
+- **macOS RDP 旧方式移除与设备重定向边界**：移除 macOS 上调用系统 `open *.rdp` 启动外部客户端与剪贴板写入密码的旧流程，统一改用内置 FreeRDP 独立窗口；当前 macOS 版本不启用麦克风、打印机、驱动器与智能卡重定向（保留跨平台同步字段）。
 - **仓库多语言 README 与演示截图清理**：删除原仓库多语言 README 副本（`README.zh_CN.md`、`README.de_DE.md`、`README.pt_BR.md`）及 `docs/` 下 12 张原仓库截图，精简重写为简体中文 [README.md](../README.md) 并重组整理 `docs/`。
 - **「关于」页按 AGPL-3.0 合规改造并补充根目录 `LICENSE`**（[`SettingsOptionsPane.kt`](../src/main/kotlin/app/termora/SettingsOptionsPane.kt)、[`LicenseNoticeDialog.kt`](../src/main/kotlin/app/termora/LicenseNoticeDialog.kt)）：顶部补充衍生版与 AGPL-3.0 声明，保留原作者署名并新增维护者、上游仓库与开源协议入口，将源代码与问题反馈链接改指向本仓库 `2.x-zzmark` 分支并移除上游「交流群」链接；「开源协议」与「第三方依赖」支持在程序内直接弹窗查看随包内置的 [`LICENSE`](../LICENSE) 与 [`THIRDPARTY`](../THIRDPARTY) 原文。
 - **移除 Mixpanel 遥测与上游云端账号/同步**：删除 `MixpanelService.kt` 及启动/插件遥测上报并移除 `mixpanel-java` 依赖；删除 `account/` 下 12 个云端登录、订阅升级与后台同步文件，移除 `AccountPlugin`（「设置 → 账号」不再显示），将 `AccountManager` 精简为纯本地单机模式以兼容现有数据库。
@@ -40,6 +43,6 @@
 ## 4. 构建、依赖与测试调整
 
 - **本地一键构建脚本与仓库规范**：新增 [`build.ps1`](../build.ps1)（Windows）和 [`build.sh`](../build.sh)（macOS/Linux），当前均仅构建主程序；新增 [`AGENTS.md`](../AGENTS.md)。详见 [本地构建与打包](development/build.md)。
-- **Gradle 与依赖清理**：`build.gradle.kts` 将主程序 JAR 输出目录分离至 `build/main-jar/`，由 `copy-dependencies` 统一复制进 `build/libs/`，新增 `compileRdpActiveXHost` 编译 `RdpActiveXHost.cs`；Windows（非 AppX）与 Linux（非 DEB）在 `jlink` 阶段额外复制 `java(.exe)` 供 AOT 探测；`gradle/libs.versions.toml` 与 `build.gradle.kts` 新增 `io.airlift:aircompressor` 依赖（用于 zstd 压缩）并移除 `mixpanel`，同步更新 `THIRDPARTY`。
+- **Gradle 与依赖清理**：`build.gradle.kts` 将主程序 JAR 输出目录分离至 `build/main-jar/`，由 `copy-dependencies` 统一复制进 `build/libs/`，新增 `compileRdpActiveXHost` 编译 `RdpActiveXHost.cs` 与 `buildFreeRdpMacos` 任务；macOS 签名阶段通过 `isMachO` 过滤非 Mach-O 文件并优先签名 `.dylib`；`.github/workflows/osx.yml` 补充 FreeRDP 构建依赖与任务；Windows（非 AppX）与 Linux（非 DEB）在 `jlink` 阶段额外复制 `java(.exe)` 供 AOT 探测；`gradle/libs.versions.toml` 与 `build.gradle.kts` 新增 `io.airlift:aircompressor` 依赖（用于 zstd 压缩）并移除 `mixpanel`，同步更新 `THIRDPARTY`。
 - **Windows Wrapper 调整**：`gradlew.bat` 默认启用 `CHCP 65001` 与 `--enable-native-access=ALL-UNNAMED`。
 - **SSH 集成测试镜像自构建**：`SSHDTest` 改为通过 Testcontainers 从 `src/test/resources/sshd` 自动构建 Dockerfile 镜像，不再依赖预先手动构建的本地 `sshd` 镜像。

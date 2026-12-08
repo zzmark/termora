@@ -1,0 +1,31 @@
+--- a/client/SDL/SDL3/sdl_freerdp.cpp
++++ b/client/SDL/SDL3/sdl_freerdp.cpp
+@@ -331,6 +331,6 @@
+ 			}
+ 		}
+-		rc = 1;
++		rc = 0;
+ 	}
+ 	catch (ErrorMsg& msg)
+ 	{
+@@ -782,8 +782,18 @@
+ 	if (freerdp_client_stop(context) != 0)
+ 		return -1;
+ 
+-	if (sdl->exitCode() != 0)
+-		rc = sdl->exitCode();
++	switch (sdl->exitCode())
++	{
++		case sdl::error::SUCCESS:
++		case sdl::error::DISCONNECT:
++		case sdl::error::LOGOFF:
++		case sdl::error::DISCONNECT_BY_USER:
++		case sdl::error::CONNECT_CANCELLED:
++			break;
++		default:
++			rc = sdl->exitCode();
++			break;
++	}
+ 
+ 	return rc;
+ }
