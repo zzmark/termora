@@ -1,9 +1,10 @@
-# SSH 算法策略与弱算法确认
+# SSH 算法策略与连接诊断
 
-支持按主机配置 SSH 版本与五类算法三段优先级策略（正常 / 警告 / 禁用），并在协商命中警告算法时于认证前弹窗确认。
+支持按主机配置 SSH 算法三段优先级策略（正常 / 警告 / 禁用）、协商命中弱算法时在认证前弹窗确认，并在普通模式与 Debug 模式下提供分层的握手诊断输出。
 
 ## 入口与配置
 
+- **统一 Debug 开关**：「设置 → 常规 → Debug」（底层键 `database.terminal.debug`），同步控制 SSH 连接详细握手日志与已打开终端的 `TerminalPanel.Debug` 输出。
 - **主机 SSH 设置**（`SSHHostOptionsPane`）：
 
 | 配置项 | 可选内容与说明 |
@@ -25,9 +26,20 @@
 ### 推荐策略与警告确认
 
 - **恢复推荐策略**：运行时根据当前 MINA 能力动态构造：当前 MINA 默认算法按原始顺序放入 `normal`；旧版本兼容算法（如环境支持的 `diffie-hellman-group1-sha1`、`diffie-hellman-group14-sha1`、`diffie-hellman-group-exchange-sha1`，非默认主机密钥签名，以及 `zlib`/`zlib@openssh.com`）放入 `warn`；其余可用算法放入 `disabled`（`none` Cipher 不进入候选；`group1-sha1` 的 fallback 仅在自定义启用时打开）。
-- **认证前拦截**：初始 KEX 完成后、发送认证凭据与调用 `session.auth()` 前检查协商结果（Cipher、MAC、Compression 同时校验 C2S/S2C 并去重）。命中 `warn` 区即弹出汇总窗口让用户选择「仅本次继续」或「取消连接」（无法获取窗口 owner 时安全失败取消）；确认仅本次有效，不改写保存策略。
+- **认证前拦截**：初始 KEX 完成后、调用 `session.auth()` 前检查协商结果（Cipher、MAC、Compression 同时校验 C2S/S2C 并去重）。命中 `warn` 区即弹出汇总窗口让用户选择「仅本次继续」或「取消连接」（无法获取窗口 owner 时安全失败取消）；确认仅本次有效，不改写保存策略。
 
-## 持久化与 MINA 升级兼容
+## 连接诊断与配置存储
+
+### 连接阶段与分层日志
+
+由 `SshClients.ConnectionProgress` 监听 MINA 会话事件并在自定义 `ClientSession.sendKexInit()` 终态入口捕获实际发送的整包，保证逻辑顺序为 `客户端整包 → 服务端整包 → 协商结果`；C2S 与 S2C 一致时合并输出，并用原子标志去重避免实时回调与关闭兜底重复打印：
+
+| 模式 | 显示内容 | 不允许输出 |
+| --- | --- | --- |
+| Debug 关闭 | 连接进度阶段；KEX 失败时直接打印具体原因（例如 `Unable to negotiate key exchange...`） | 双方完整算法候选列表 |
+| Debug 开启 | 额外输出客户端/服务端完整 `KEXINIT` 提议、最终协商结果、当前配置认证方式及通道/转发细节 | 密码、私钥内容或 Agent 凭据 |
+
+### 持久化与 MINA 升级兼容
 
 配置存储在 `Host.options.extras`（`sshVersion`、`sshAlgorithmsCustomized` 与 `sshKeyExchangePolicy` / `sshHostKeyPolicy` / `sshCipherPolicy` / `sshMacPolicy` / `sshCompressionPolicy` 五个 version-1 JSON 策略键）：
 
@@ -35,16 +47,17 @@
 - **旧版配置迁移**：旧版逗号分隔排序键在读取时自动迁移：若体现自定义则迁入 `normal`（未列出算法进 `disabled`），等价于旧版默认则保持跟随当前 MINA 默认。
 - **MINA 升级规范化**：重复项保留首次位置；已保存但当前不可用的算法保留原位并灰显提示；MINA 新增算法一律追加到 `disabled` 而不会静默启用。
 
-> 同一 `SshClient` 的算法策略会应用到通过它建立的跳板机各跳。
+> 当前事件诊断与 `warn` 确认覆盖初始 KEX（不含会话建立后的 rekey）；同一 `SshClient` 的算法策略会应用到通过它建立的跳板机各跳。
 
 ## 实现与测试
 
 | 文件 | 职责 |
 | --- | --- |
-| `SSHHostOptionsPane.kt` | SSH 版本与三段策略编辑器、未自定义实时默认展示与真实自定义过滤保存 |
+| `SettingsOptionsPane.kt` / `SSHHostOptionsPane.kt` | 常规页统一 Debug 开关、SSH 版本与三段策略编辑器、未自定义实时默认展示与真实自定义过滤保存 |
 | `SshAlgorithms.kt` / `SshAlgorithmWarningDialog.kt` | MINA 目录、推荐策略、旧配置迁移、规范化与弱算法确认框 |
-| `SshClients.kt` | 算法工厂注入与 KEX 后置认证拦截 |
+| `SshClients.kt` / `SSHTerminalTab.kt` | 算法工厂注入、握手事件监听、失败根因捕获与阶段输出 |
 
 ```powershell
-.\gradlew.bat :test --tests app.termora.plugin.internal.ssh.SshAlgorithmsTest
+.\gradlew.bat :test --tests app.termora.plugin.internal.ssh.SshAlgorithmsTest --tests app.termora.plugin.internal.ssh.SshConnectionStatusTest --tests app.termora.I18nTest
+.\gradlew.bat :test --tests app.termora.SFTPTest
 ```
