@@ -1,0 +1,209 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - '*.*.*-r*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  JBR_MAJOR: 25.0.5.1
+  JBR_PATCH: b635.117
+
+jobs:
+  build-windows:
+    name: Build Windows ZIP (x64)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Verify tag matches VERSION
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $fileVersion = (Get-Content -Raw VERSION).Trim()
+          if ($fileVersion -ne "${{ github.ref_name }}") {
+            Write-Error "Tag '${{ github.ref_name }}' does not match VERSION '$fileVersion'"
+            exit 1
+          }
+
+      - name: Install zip and unzip
+        shell: pwsh
+        run: |
+          $toolsDir = "${{ runner.temp }}\zip-tools"
+          New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+          curl.exe -fsSL -o "$toolsDir\zip.exe" "http://stahlworks.com/dev/zip.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fsSL -o "$toolsDir\unzip.exe" "http://stahlworks.com/dev/unzip.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          echo "$toolsDir" >> $env:GITHUB_PATH
+
+      - name: Install JBR
+        shell: pwsh
+        run: |
+          $zipPath = "${{ runner.temp }}\java_package.zip"
+          $extractDir = "${{ runner.temp }}\jbr"
+          $url = "https://cache-redirector.jetbrains.com/intellij-jbr/jbrsdk-${{ env.JBR_MAJOR }}-windows-x64-${{ env.JBR_PATCH }}.zip"
+          curl.exe -fsSL -o $zipPath $url
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+          tar.exe -xf $zipPath -C $extractDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $jbrDir = Get-ChildItem $extractDir -Directory | Select-Object -First 1
+          if (-not $jbrDir) {
+            Write-Error "Failed to locate extracted JBR directory"
+            exit 1
+          }
+          echo "JAVA_HOME=$($jbrDir.FullName)" >> $env:GITHUB_ENV
+          echo "$($jbrDir.FullName)\bin" >> $env:GITHUB_PATH
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-x64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-x64-gradle-
+
+      - name: Compile
+        shell: pwsh
+        run: |
+          .\gradlew.bat :check-license
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\gradlew.bat classes -x test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: JLink
+        shell: pwsh
+        run: |
+          .\gradlew.bat :jar :copy-dependencies :jlink
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          .\gradlew.bat :jpackage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\gradlew.bat :dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stop Gradle
+        if: always()
+        shell: pwsh
+        run: .\gradlew.bat --stop
+
+      - name: Upload Windows ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: termora-windows-zip-x64
+          path: build/distributions/*.zip
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS DMG (arm64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Verify runner architecture and tag
+        shell: bash
+        run: |
+          if [[ "$(uname -m)" != "arm64" ]]; then
+            echo "Expected arm64 runner, got $(uname -m)" >&2
+            exit 1
+          fi
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            FILE_VERSION="$(tr -d '[:space:]' < VERSION)"
+            if [[ "$FILE_VERSION" != "${{ github.ref_name }}" ]]; then
+              echo "Tag '${{ github.ref_name }}' does not match VERSION '$FILE_VERSION'" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Download JBR
+        shell: bash
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/java_package.tar.gz" \
+            "https://cache-redirector.jetbrains.com/intellij-jbr/jbrsdk-${{ env.JBR_MAJOR }}-osx-aarch64-${{ env.JBR_PATCH }}.tar.gz"
+
+      - name: Install JBR
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'jdkfile'
+          jdkFile: ${{ runner.temp }}/java_package.tar.gz
+          java-version: '25.0.5'
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-arm64-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-arm64-gradle-
+
+      - name: Install native build dependencies
+        shell: bash
+        run: brew install cmake ninja pkgconf sdl3 sdl3_ttf openssl@3
+
+      - name: Build bundled FreeRDP SDL3 client
+        shell: bash
+        run: ./gradlew :buildFreeRdpMacos
+
+      - name: Compile
+        shell: bash
+        run: ./gradlew :check-license && ./gradlew classes -x test
+
+      - name: JLink
+        shell: bash
+        run: ./gradlew :jar :copy-dependencies :jlink
+
+      - name: Package
+        shell: bash
+        run: ./gradlew :jpackage && ./gradlew :dist
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: termora-osx-dmg-arm64
+          path: build/distributions/*.dmg
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish Release
+    needs: [ build-windows, build-macos ]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Termora $TAG" \
+              --generate-notes
+          fi

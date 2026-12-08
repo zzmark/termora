@@ -29,7 +29,7 @@
 ```
 
 - **本地打包**：Windows 执行 `.\build.ps1`（仅产便携 ZIP）；macOS / Linux 执行 `./build.sh`。当前已移除上游受限许可插件，默认打包脚本仅构建主程序；若后续在 `plugins/` 添加自研插件并将产物输出至 `build/plugins/`，`:run` 与 `:jpackage` 会自动加载/打包。
-- **版本号约定**：根目录 [`VERSION`](VERSION) 采用 `2.0.YYMMDD` 格式（`2.0` 大版本加封版日期，如 `2.0.261201`）。
+- **版本号约定**：根目录 [`VERSION`](VERSION) 采用 `yy.M.d-rHHmm` 格式（月日不补前导零、时间固定 4 位加 `r` 前缀，如 `26.12.9-r0311`）。
 - **JAR 输出隔离**：`tasks.jar` 输出到 `build/main-jar/`，再由 `copy-dependencies` 复制进 `build/libs/`；不要改回 `build/libs/`，避免与依赖复制任务的输出目录冲突。
 - **运行时重建**：`jlink` 要求输出目录不存在，重复生成前需先执行 `clean`。
 - **平台原生编译**：Windows `processResources` 依赖本机 .NET Framework 4.0 `csc.exe`，`packOnWindows` 已停用 `iscc`；macOS `:run` 与 `:copy-dependencies` 会自动触发 `:buildFreeRdpMacos`（需 Homebrew 依赖），签名流程仅处理 Mach-O 文件。

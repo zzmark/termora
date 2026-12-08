@@ -3,7 +3,7 @@
 ## 环境要求
 
 - **JDK**：JDK/JBR 25（`build.gradle.kts` 配置了 Java 25 toolchain，开发建议优先使用 JetBrains Runtime；支持通过根目录 `local.properties` 指定本地 `java.home` / `JAVA_HOME`，该文件默认被 `.gitignore` 忽略）。
-- **版本号**：维护于根目录 [`VERSION`](../../VERSION)，采用 `2.0.YYMMDD` 格式（`2.0` 大版本加封版日期，如 `2.0.261201`）。
+- **版本号**：维护于根目录 [`VERSION`](../../VERSION)，采用 `yy.M.d-rHHmm` 格式（月日不补前导零、时间固定 4 位加 `r` 前缀，如 `26.12.9-r0311`）。
 - **打包工具**：`zip` 与 `unzip`（用于 `:dist` 生成最终压缩产物）。
 - **Windows**：本机 .NET Framework 4.0 `csc.exe`（默认路径为 `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`），用于在 `processResources` 阶段编译嵌入式 RDP 宿主 `src/main/csharp/RdpActiveXHost.cs`。
 - **macOS**：Xcode Command Line Tools，以及 `create-dmg`、FreeRDP 构建所需的 Homebrew 依赖，详见 [macOS 内置 FreeRDP 构建说明](freerdp-macos.md)。
@@ -31,6 +31,12 @@
 
 - **macOS**：`run` 与 `copy-dependencies` 会自动触发 `:buildFreeRdpMacos`，将 `sdl-freerdp` 及其非系统依赖打入 `build/libs/dylib/freerdp`，并在签名阶段仅对 Mach-O 二进制文件执行签名。开发运行与 `jpackage` 均默认传入 `-Dsun.java2d.metal=false`（规避 JBR-9171 导致的窗口画面假死）。
 - **macOS / Linux AOT 支持**：Windows（非 AppX）与 Linux（非 DEB）在 `jlink` 阶段会额外复制 `java(.exe)` 到 `build/jlink/bin/`，供 [自动 AOT Cache](../features/aot-cache.md) 进行运行时探测。
+
+## GitHub Actions 发版
+
+- 发版流水线位于 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)，监听 `*.*.*-r*` 版本标签（也支持手动 `workflow_dispatch` 仅构建产物）。
+- CI 仅构建 Windows x64 便携 ZIP（`windows-2022`）与 macOS arm64 DMG（`macos-latest`）；标签触发时会校验标签名与根目录 `VERSION` 一致，构建完成后自动创建 GitHub Release 并附带两份安装包。
+- Windows ARM、macOS Intel 与 Linux 仅保留本地脚本及 Gradle 打包能力，不在 GitHub Actions 中构建。
 
 ## 本地运行与测试
 
