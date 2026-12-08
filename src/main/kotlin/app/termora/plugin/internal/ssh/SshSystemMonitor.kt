@@ -144,8 +144,19 @@ internal class SystemSampler {
     }
 }
 
+internal fun normalizeShellScript(script: String): String =
+    script.replace("\r\n", "\n").replace("\r", "\n")
+
+internal fun loadSystemStatusScript(): String =
+    normalizeShellScript(
+        SshSystemMonitor::class.java.getResource("/scripts/system-status.sh")!!.readText(Charsets.UTF_8)
+    )
+
 /** One collector per SSH tab. All subscribers receive immutable snapshots on the EDT. */
 internal class SshSystemMonitor : Disposable {
+    companion object {
+        private val systemStatusScript by lazy { loadSystemStatusScript() }
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val listeners = CopyOnWriteArrayList<(SystemSnapshot) -> Unit>()
     private var job: Job? = null
@@ -228,8 +239,7 @@ internal class SshSystemMonitor : Disposable {
     }
 
     private fun collect(session: ClientSession, details: Boolean, token: Int): String {
-        val script = SshSystemMonitor::class.java.getResource("/scripts/system-status.sh")!!.readText()
-        val exec = session.createExecChannel("TERMORA_DETAILS=${if (details) 1 else 0}; $script")
+        val exec = session.createExecChannel("TERMORA_DETAILS=${if (details) 1 else 0}; $systemStatusScript")
         synchronized(this) {
             if (token != generation) {
                 exec.close(true)

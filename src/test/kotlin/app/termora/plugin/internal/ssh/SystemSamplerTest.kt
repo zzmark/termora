@@ -3,6 +3,7 @@ package app.termora.plugin.internal.ssh
 import org.junit.jupiter.api.DisplayName
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -133,5 +134,18 @@ class SystemSamplerTest {
         assertNull(failed.memoryUsed)
         assertNull(failed.networks)
         assertEquals("unavailable", failed.state)
+    }
+
+    @Test
+    @DisplayName("状态采集脚本统一转为LF换行避免CRLF构建导致远端执行失败")
+    fun normalizesShellScriptLineEndingsAndLoadsSystemStatusScriptWithoutCr() {
+        assertEquals(
+            "export LC_ALL=C\nsection() {\n    echo hi\n}\n",
+            normalizeShellScript("export LC_ALL=C\r\nsection() {\r\n    echo hi\r}\r\n")
+        )
+        val script = loadSystemStatusScript()
+        assertTrue(script.isNotBlank())
+        assertTrue("section OS uname -s" in script)
+        assertFalse('\r' in script)
     }
 }
