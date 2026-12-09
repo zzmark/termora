@@ -46,6 +46,7 @@ import java.awt.Container
 import java.awt.GraphicsEnvironment
 import java.awt.Point
 import java.awt.Window
+import java.awt.event.MouseEvent
 import java.awt.event.WindowEvent
 import java.awt.event.WindowListener
 import java.io.ByteArrayOutputStream
@@ -60,6 +61,7 @@ import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.UIManager
+import javax.swing.text.JTextComponent
 import kotlin.test.*
 
 /** Swing and integration tests for [SplitContainerTab], tab/window integration, and split i18n bundles. */
@@ -93,6 +95,7 @@ class SplitContainerTabTest {
             "termora.split.layout.one-top-two-bottom",
             "termora.split.empty-hint",
             "termora.split.swap-hint",
+            "termora.split.close-workspace-prompt",
         )
 
         private val I18N_FILES = listOf(
@@ -568,8 +571,8 @@ class SplitContainerTabTest {
         }
 
     @Test
-    fun `all 25 split i18n keys exist and are non-blank in all 6 message bundles`() {
-        assertEquals(25, SPLIT_I18N_KEYS.toSet().size)
+    fun `all 26 split i18n keys exist and are non-blank in all 6 message bundles`() {
+        assertEquals(26, SPLIT_I18N_KEYS.toSet().size)
         val classLoader = SplitContainerTabTest::class.java.classLoader
 
         for (resourcePath in I18N_FILES) {
@@ -591,6 +594,9 @@ class SplitContainerTabTest {
         for (key in SPLIT_I18N_KEYS) {
             assertTrue(I18n.getString(key).isNotBlank(), "I18n.getString('$key') returned blank")
         }
+        val prompt2 = I18n.getString("termora.split.close-workspace-prompt", 2)
+        assertTrue(prompt2.contains("2"))
+        assertFalse(prompt2.contains("{0}"))
     }
 
     @Test
@@ -814,4 +820,382 @@ class SplitContainerTabTest {
                 Disposer.dispose(regRdp)
             }
         }
+
+    @Test
+    fun `dragging selected tab to edge auto-splits with next session only when another splittable session exists`() {
+        val dragManager = TabDragManager.getInstance()
+
+        fun edgePoint(rect: java.awt.Rectangle, zone: DockZone): Point = when (zone) {
+            DockZone.Left -> Point(rect.x + (rect.width * 0.1).toInt().coerceAtLeast(2), rect.y + rect.height / 2)
+            DockZone.Right -> Point(rect.x + (rect.width * 0.9).toInt().coerceAtMost(rect.width - 2), rect.y + rect.height / 2)
+            DockZone.Top -> Point(rect.x + rect.width / 2, rect.y + (rect.height * 0.1).toInt().coerceAtLeast(2))
+            DockZone.Bottom -> Point(rect.x + rect.width / 2, rect.y + (rect.height * 0.9).toInt().coerceAtMost(rect.height - 2))
+            DockZone.Center -> Point(rect.x + rect.width / 2, rect.y + rect.height / 2)
+        }
+
+        fun assertNoSelfEdgeSplitWhenAlone(extraTabFactory: ((TestWindow) -> TerminalTab)? = null) = withWindow { window ->
+            val tabA = TestHostTab(window.scope, "solo")
+            window.tabs.addTerminalTab(tabA, selected = true)
+            val extra = extraTabFactory?.invoke(window)
+            if (extra != null) {
+                window.tabs.addTerminalTab(extra, selected = false)
+            }
+            window.tabs.setSelectedTerminalTab(tabA)
+
+            try {
+                window.frame.setSize(1000, 700)
+                window.frame.isVisible = true
+                window.frame.validate()
+
+                val tabbedPane = assertNotNull(window.frame.getData(DataProviders.TabbedPane))
+                val idxA = window.tabs.indexOfTerminalTab(tabA)
+                val comp = tabA.getJComponent()
+                val origin = comp.locationOnScreen
+                val rect = java.awt.Rectangle(origin.x, origin.y, comp.width, comp.height)
+
+                assertNull(dragManager.findNextSplittableTab(window.tabbed, tabA))
+                for (zone in DockZone.entries) {
+                    assertNull(
+                        dragManager.hitTestTopTabInContentArea(window.frame, window.tabbed, tabbedPane, idxA, edgePoint(rect, zone)),
+                        "Expected no split target for $zone when no splittable companion exists",
+                    )
+                }
+                assertFalse(window.tabs.getTerminalTabs().any { it is SplitContainerTab && it.containsTab(tabA) })
+            } finally {
+                window.frame.isVisible = false
+            }
+        }
+
+        // 1. Single session and non-splittable-only neighbors (RDPTerminalTab / existing SplitContainerTab)
+        assertNoSelfEdgeSplitWhenAlone()
+        assertNoSelfEdgeSplitWhenAlone { window ->
+            RDPTerminalTab(window.scope, Host(name = "rdp-only", protocol = "RDP"))
+        }
+        assertNoSelfEdgeSplitWhenAlone { window ->
+            SplitContainerTab(window.scope).apply {
+                addTab(TestHostTab(window.scope, "inside-ws"))
+            }
+        }
+
+        // 2. Neutral center zone returns null; all 4 edges pair A with next session B leaving C intact
+        val edgeExpectations = listOf(
+            Triple(DockZone.Left, SplitDirection.Horizontal, true),
+            Triple(DockZone.Right, SplitDirection.Horizontal, false),
+            Triple(DockZone.Top, SplitDirection.Vertical, true),
+            Triple(DockZone.Bottom, SplitDirection.Vertical, false),
+        )
+        for ((zone, expectedDirection, expectDraggedFirst) in edgeExpectations) {
+            withWindow { window ->
+                val tabA = TestHostTab(window.scope, "tab-a")
+                val tabB = TestHostTab(window.scope, "tab-b")
+                val tabC = TestHostTab(window.scope, "tab-c")
+                window.tabs.addTerminalTab(tabA, selected = true)
+                window.tabs.addTerminalTab(tabB, selected = false)
+                window.tabs.addTerminalTab(tabC, selected = false)
+                window.tabs.setSelectedTerminalTab(tabA)
+
+                try {
+                    window.frame.setSize(1000, 700)
+                    window.frame.isVisible = true
+                    window.frame.validate()
+
+                    val tabbedPane = assertNotNull(window.frame.getData(DataProviders.TabbedPane))
+                    val idxA = window.tabs.indexOfTerminalTab(tabA)
+                    val comp = tabA.getJComponent()
+                    val origin = comp.locationOnScreen
+                    val rect = java.awt.Rectangle(origin.x, origin.y, comp.width, comp.height)
+
+                    assertNull(
+                        dragManager.hitTestTopTabInContentArea(
+                            window.frame,
+                            window.tabbed,
+                            tabbedPane,
+                            idxA,
+                            edgePoint(rect, DockZone.Center),
+                        )
+                    )
+
+                    val target = assertIs<DropTarget.ConvertTabToSplitTarget>(
+                        dragManager.hitTestTopTabInContentArea(
+                            window.frame,
+                            window.tabbed,
+                            tabbedPane,
+                            idxA,
+                            edgePoint(rect, zone),
+                        )
+                    )
+                    assertSame(tabB, target.existingTab)
+                    assertEquals(zone, target.zone)
+
+                    dragManager.commitTopTabDrop(window.frame, window.tabbed, tabbedPane, idxA, target)
+
+                    val container = assertIs<SplitContainerTab>(window.tabs.getSelectedTerminalTab())
+                    assertEquals(2, container.paneCount())
+                    assertSame(tabA, container.getActiveTab())
+                    assertFalse(Disposer.isDisposed(tabA))
+                    assertFalse(Disposer.isDisposed(tabB))
+                    assertTrue(window.tabs.getTerminalTabs().contains(tabC))
+
+                    val branch = assertIs<BranchNode>(container.treeModel.root)
+                    assertEquals(expectedDirection, branch.direction)
+                    val firstTab = (branch.first as PaneNode).tab
+                    val secondTab = (branch.second as PaneNode).tab
+                    if (expectDraggedFirst) {
+                        assertSame(tabA, firstTab)
+                        assertSame(tabB, secondTab)
+                    } else {
+                        assertSame(tabB, firstTab)
+                        assertSame(tabA, secondTab)
+                    }
+                } finally {
+                    window.frame.isVisible = false
+                }
+            }
+        }
+
+        // 3. Last-tab fallback pairs C with preceding neighbor B and leaves A untouched
+        withWindow { window ->
+            val tabA = TestHostTab(window.scope, "tab-a")
+            val tabB = TestHostTab(window.scope, "tab-b")
+            val tabC = TestHostTab(window.scope, "tab-c")
+            window.tabs.addTerminalTab(tabA, selected = false)
+            window.tabs.addTerminalTab(tabB, selected = false)
+            window.tabs.addTerminalTab(tabC, selected = true)
+
+            try {
+                window.frame.setSize(1000, 700)
+                window.frame.isVisible = true
+                window.frame.validate()
+
+                val tabbedPane = assertNotNull(window.frame.getData(DataProviders.TabbedPane))
+                val idxC = window.tabs.indexOfTerminalTab(tabC)
+                val comp = tabC.getJComponent()
+                val origin = comp.locationOnScreen
+                val rect = java.awt.Rectangle(origin.x, origin.y, comp.width, comp.height)
+
+                val target = assertIs<DropTarget.ConvertTabToSplitTarget>(
+                    dragManager.hitTestTopTabInContentArea(
+                        window.frame,
+                        window.tabbed,
+                        tabbedPane,
+                        idxC,
+                        edgePoint(rect, DockZone.Right),
+                    )
+                )
+                assertSame(tabB, target.existingTab)
+
+                dragManager.commitTopTabDrop(window.frame, window.tabbed, tabbedPane, idxC, target)
+
+                val container = assertIs<SplitContainerTab>(window.tabs.getSelectedTerminalTab())
+                assertEquals(2, container.paneCount())
+                assertTrue(container.containsTab(tabB))
+                assertTrue(container.containsTab(tabC))
+                assertTrue(window.tabs.getTerminalTabs().contains(tabA))
+                val branch = assertIs<BranchNode>(container.treeModel.root)
+                assertSame(tabB, (branch.first as PaneNode).tab)
+                assertSame(tabC, (branch.second as PaneNode).tab)
+            } finally {
+                window.frame.isVisible = false
+            }
+        }
+
+        // 4. Skips non-splittable middle SplitContainerTab to pair A with B
+        withWindow { window ->
+            val tabA = TestHostTab(window.scope, "tab-a")
+            val middleWs = SplitContainerTab(window.scope).apply {
+                addTab(TestHostTab(window.scope, "ws-inner"))
+            }
+            val tabB = TestHostTab(window.scope, "tab-b")
+            window.tabs.addTerminalTab(tabA, selected = true)
+            window.tabs.addTerminalTab(middleWs, selected = false)
+            window.tabs.addTerminalTab(tabB, selected = false)
+            window.tabs.setSelectedTerminalTab(tabA)
+
+            try {
+                window.frame.setSize(1000, 700)
+                window.frame.isVisible = true
+                window.frame.validate()
+
+                val tabbedPane = assertNotNull(window.frame.getData(DataProviders.TabbedPane))
+                val idxA = window.tabs.indexOfTerminalTab(tabA)
+                val comp = tabA.getJComponent()
+                val origin = comp.locationOnScreen
+                val rect = java.awt.Rectangle(origin.x, origin.y, comp.width, comp.height)
+
+                val target = assertIs<DropTarget.ConvertTabToSplitTarget>(
+                    dragManager.hitTestTopTabInContentArea(
+                        window.frame,
+                        window.tabbed,
+                        tabbedPane,
+                        idxA,
+                        edgePoint(rect, DockZone.Bottom),
+                    )
+                )
+                assertSame(tabB, target.existingTab)
+
+                dragManager.commitTopTabDrop(window.frame, window.tabbed, tabbedPane, idxA, target)
+
+                val container = assertIs<SplitContainerTab>(window.tabs.getSelectedTerminalTab())
+                assertEquals(2, container.paneCount())
+                assertTrue(container.containsTab(tabA))
+                assertTrue(container.containsTab(tabB))
+                assertTrue(window.tabs.getTerminalTabs().contains(middleWs))
+            } finally {
+                window.frame.isVisible = false
+            }
+        }
+    }
+
+    @Test
+    fun `closing multi-pane workspace via close button or middle-click always prompts once without double prompt`() {
+        fun captureConfirmDialogs(answer: Int, action: () -> Unit): List<String> {
+            val messages = mutableListOf<String>()
+            val seenPanes = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<JOptionPane, Boolean>())
+            fun findOptionPane(component: Component): JOptionPane? {
+                if (component is JOptionPane) return component
+                return (component as? Container)?.components?.firstNotNullOfOrNull(::findOptionPane)
+            }
+            val timer = Timer(20) {
+                for (dialog in Window.getWindows().filterIsInstance<JDialog>().filter { it.isShowing }) {
+                    findOptionPane(dialog)?.let { pane ->
+                        if (seenPanes.add(pane)) {
+                            val text = (pane.message as? JTextComponent)?.text ?: pane.message?.toString().orEmpty()
+                            messages.add(text)
+                            pane.value = answer
+                        }
+                    }
+                }
+            }
+            timer.start()
+            try {
+                action()
+            } finally {
+                timer.stop()
+            }
+            return messages
+        }
+
+        // 1. confirmTabClose = false: 2-pane workspace prompts on close callback & middle-click; cancel keeps alive, OK disposes all
+        withWindow { window ->
+            val appearance = DatabaseManager.getInstance().appearance
+            val oldConfirm = appearance.confirmTabClose
+            appearance.confirmTabClose = false
+            try {
+                val tab1 = TestHostTab(window.scope, "ws-close-1")
+                val tab2 = TestHostTab(window.scope, "ws-close-2")
+                val ws = window.tabbed.createWorkspaceTab(listOf(tab1, tab2), selected = true)
+                val tabbedPane = assertNotNull(window.frame.getData(DataProviders.TabbedPane))
+                val wsIndex = window.tabs.indexOfTerminalTab(ws)
+                assertTrue(wsIndex >= 0)
+
+                // Close callback -> Cancel
+                val cancelClosePrompts = captureConfirmDialogs(JOptionPane.CANCEL_OPTION) {
+                    tabbedPane.tabCloseCallback?.accept(tabbedPane, wsIndex)
+                }
+                assertEquals(1, cancelClosePrompts.size)
+                assertTrue(cancelClosePrompts.first().contains("2"))
+                assertTrue(window.tabs.getTerminalTabs().contains(ws))
+                assertFalse(Disposer.isDisposed(ws))
+                assertFalse(Disposer.isDisposed(tab1))
+                assertFalse(Disposer.isDisposed(tab2))
+
+                // Middle-click -> Cancel
+                window.frame.setSize(1000, 700)
+                window.frame.isVisible = true
+                window.frame.validate()
+                val wsBounds = assertNotNull(tabbedPane.getBoundsAt(wsIndex))
+                val middleClickEvent = MouseEvent(
+                    tabbedPane,
+                    MouseEvent.MOUSE_CLICKED,
+                    System.currentTimeMillis(),
+                    0,
+                    wsBounds.x + wsBounds.width / 2,
+                    wsBounds.y + wsBounds.height / 2,
+                    1,
+                    false,
+                    MouseEvent.BUTTON2,
+                )
+                val cancelMiddlePrompts = captureConfirmDialogs(JOptionPane.CANCEL_OPTION) {
+                    tabbedPane.mouseListeners.forEach { it.mouseClicked(middleClickEvent) }
+                }
+                assertEquals(1, cancelMiddlePrompts.size)
+                assertTrue(cancelMiddlePrompts.first().contains("2"))
+                assertTrue(window.tabs.getTerminalTabs().contains(ws))
+                assertFalse(Disposer.isDisposed(ws))
+
+                // Middle-click -> OK closes & disposes workspace + all child tabs
+                val okMiddlePrompts = captureConfirmDialogs(JOptionPane.OK_OPTION) {
+                    tabbedPane.mouseListeners.forEach { it.mouseClicked(middleClickEvent) }
+                }
+                assertEquals(1, okMiddlePrompts.size)
+                assertFalse(window.tabs.getTerminalTabs().contains(ws))
+                assertTrue(Disposer.isDisposed(ws))
+                assertTrue(Disposer.isDisposed(tab1))
+                assertTrue(Disposer.isDisposed(tab2))
+            } finally {
+                window.frame.isVisible = false
+                appearance.confirmTabClose = oldConfirm
+            }
+        }
+
+        // 2. confirmTabClose = true: 2-pane workspace prompts ONCE with multi-session prompt (no double prompt)
+        withWindow { window ->
+            val appearance = DatabaseManager.getInstance().appearance
+            val oldConfirm = appearance.confirmTabClose
+            appearance.confirmTabClose = true
+            try {
+                val tab1 = TestHostTab(window.scope, "ws-dbl-1")
+                val tab2 = TestHostTab(window.scope, "ws-dbl-2")
+                val ws = window.tabbed.createWorkspaceTab(listOf(tab1, tab2), selected = true)
+                val tabbedPane = assertNotNull(window.frame.getData(DataProviders.TabbedPane))
+                val wsIndex = window.tabs.indexOfTerminalTab(ws)
+
+                val cancelPrompts = captureConfirmDialogs(JOptionPane.CANCEL_OPTION) {
+                    tabbedPane.tabCloseCallback?.accept(tabbedPane, wsIndex)
+                }
+                assertEquals(1, cancelPrompts.size)
+                assertTrue(cancelPrompts.first().contains("2"))
+                assertTrue(window.tabs.getTerminalTabs().contains(ws))
+
+                val okPrompts = captureConfirmDialogs(JOptionPane.OK_OPTION) {
+                    tabbedPane.tabCloseCallback?.accept(tabbedPane, wsIndex)
+                }
+                assertEquals(1, okPrompts.size)
+                assertFalse(window.tabs.getTerminalTabs().contains(ws))
+                assertTrue(Disposer.isDisposed(ws))
+                assertTrue(Disposer.isDisposed(tab1))
+                assertTrue(Disposer.isDisposed(tab2))
+            } finally {
+                appearance.confirmTabClose = oldConfirm
+            }
+        }
+
+        // 3. confirmTabClose = false: 1-pane or 0-pane workspace closes without multi-session confirm prompt
+        withWindow { window ->
+            val appearance = DatabaseManager.getInstance().appearance
+            val oldConfirm = appearance.confirmTabClose
+            appearance.confirmTabClose = false
+            try {
+                val singleTab = TestHostTab(window.scope, "ws-single")
+                val singleWs = window.tabbed.createWorkspaceTab(listOf(singleTab), selected = true)
+                val emptyWs = window.tabbed.createWorkspaceTab(selected = false)
+                val tabbedPane = assertNotNull(window.frame.getData(DataProviders.TabbedPane))
+
+                val singlePrompts = captureConfirmDialogs(JOptionPane.CANCEL_OPTION) {
+                    tabbedPane.tabCloseCallback?.accept(tabbedPane, window.tabs.indexOfTerminalTab(singleWs))
+                }
+                assertTrue(singlePrompts.isEmpty())
+                assertTrue(Disposer.isDisposed(singleWs))
+                assertTrue(Disposer.isDisposed(singleTab))
+
+                val emptyPrompts = captureConfirmDialogs(JOptionPane.CANCEL_OPTION) {
+                    tabbedPane.tabCloseCallback?.accept(tabbedPane, window.tabs.indexOfTerminalTab(emptyWs))
+                }
+                assertTrue(emptyPrompts.isEmpty())
+                assertTrue(Disposer.isDisposed(emptyWs))
+            } finally {
+                appearance.confirmTabClose = oldConfirm
+            }
+        }
+    }
 }

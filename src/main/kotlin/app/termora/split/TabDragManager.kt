@@ -377,6 +377,67 @@ class TabDragManager private constructor() : Disposable {
 
     internal fun getActiveTarget(): DropTarget? = activeSession?.activeTarget
 
+    internal fun findNextSplittableTab(tabbed: TerminalTabbed, sourceTab: TerminalTab): TerminalTab? {
+        val tabs = tabbed.getTerminalTabs()
+        val sourceIndex = tabs.indexOf(sourceTab)
+        if (sourceIndex < 0) return null
+        for (i in (sourceIndex + 1) until tabs.size) {
+            val candidate = tabs[i]
+            if (candidate !== sourceTab && SplitSupport.canSplit(candidate)) {
+                return candidate
+            }
+        }
+        for (i in (sourceIndex - 1) downTo 0) {
+            val candidate = tabs[i]
+            if (candidate !== sourceTab && SplitSupport.canSplit(candidate)) {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    internal fun computeEdgeDockZone(rect: Rectangle, screenPoint: Point): DockZone? {
+        if (!rect.contains(screenPoint)) return null
+        val zone = computeDockZone(rect, screenPoint, allowCenterSwap = true)
+        return if (zone == DockZone.Center) null else zone
+    }
+
+    internal fun hitTestTopTabInContentArea(
+        frame: TermoraFrame,
+        tabbed: TerminalTabbed,
+        tabbedPane: MyTabbedPane,
+        tabIndex: Int,
+        screenPoint: Point,
+    ): DropTarget? {
+        val tab = tabbed.getTerminalTabs().getOrNull(tabIndex) ?: return null
+        val source = DragSource.TopTab(
+            sourceFrame = frame,
+            sourceTabbed = tabbed,
+            tabbedPane = tabbedPane,
+            tabIndex = tabIndex,
+            tab = tab,
+        )
+        return hitTestContentArea(source, frame, tabbed, tabbedPane, screenPoint)
+    }
+
+    internal fun commitTopTabDrop(
+        frame: TermoraFrame,
+        tabbed: TerminalTabbed,
+        tabbedPane: MyTabbedPane,
+        tabIndex: Int,
+        target: DropTarget,
+    ) {
+        val tab = tabbed.getTerminalTabs().getOrNull(tabIndex) ?: return
+        val source = DragSource.TopTab(
+            sourceFrame = frame,
+            sourceTabbed = tabbed,
+            tabbedPane = tabbedPane,
+            tabIndex = tabIndex,
+            tab = tab,
+        )
+        commitDrop(source, target)
+    }
+
     override fun dispose() {
         pendingPaneDrag = null
         if (paneAwtListenerInstalled) {
@@ -668,6 +729,20 @@ class TabDragManager private constructor() : Disposable {
                 frame = targetFrame,
                 tabbed = targetTabbed,
                 existingTab = selectedTab,
+                zone = zone,
+                regionScreenRect = halfRect,
+            )
+        }
+
+        if (source is DragSource.TopTab && targetTabbed === source.sourceTabbed && selectedTab === source.tab) {
+            val companionTab = findNextSplittableTab(targetTabbed, source.tab) ?: return null
+            val contentRect = getComponentBoundsOnScreen(selectedTab.getJComponent()) ?: return null
+            val zone = computeEdgeDockZone(contentRect, screenPoint) ?: return null
+            val halfRect = computeHalfRect(contentRect, zone)
+            return DropTarget.ConvertTabToSplitTarget(
+                frame = targetFrame,
+                tabbed = targetTabbed,
+                existingTab = companionTab,
                 zone = zone,
                 regionScreenRect = halfRect,
             )

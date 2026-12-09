@@ -593,6 +593,15 @@ class SplitContainerTab(
     }
 
     override fun willBeClose(): Boolean {
+        val count = paneCount()
+        if (count > 1) {
+            return OptionPane.showConfirmDialog(
+                getWindowScope().window,
+                I18n.getString("termora.split.close-workspace-prompt", count),
+                messageType = JOptionPane.QUESTION_MESSAGE,
+                optionType = JOptionPane.OK_CANCEL_OPTION,
+            ) == JOptionPane.OK_OPTION
+        }
         return getTabs().all { it.willBeClose() }
     }
 

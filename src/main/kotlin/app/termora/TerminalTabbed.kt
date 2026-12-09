@@ -223,8 +223,12 @@ class TerminalTabbed(
             if (disposable) {
                 // 如果是重连接，那么直接关闭不进行任何形式的询问
                 if (reconnect.not()) {
-                    // 如果开启了关闭确认，那么直接询问用户
-                    if (appearance.confirmTabClose) {
+                    if (tab is SplitContainerTab && tab.paneCount() > 1) {
+                        if (!tab.willBeClose()) {
+                            return
+                        }
+                    } else if (appearance.confirmTabClose) {
+                        // 如果开启了关闭确认，那么直接询问用户
                         if (OptionPane.showConfirmDialog(
                                 windowScope.window,
                                 I18n.getString("termora.tabbed.tab.close-prompt"),
