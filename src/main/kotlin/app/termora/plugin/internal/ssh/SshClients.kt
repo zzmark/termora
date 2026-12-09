@@ -91,6 +91,34 @@ object SshClients {
         AlgorithmWarning,
         Authenticating,
         Authenticated,
+        JumpForwarding,
+    }
+
+    enum class ProxyBypassReason {
+        JumpHostForwarding,
+        LoopbackTarget,
+    }
+
+    data class ConnectionProxyInfo(
+        val active: Boolean,
+        val configuredType: ProxyType,
+        val host: String = StringUtils.EMPTY,
+        val port: Int = 0,
+        val username: String? = null,
+        val bypassReason: ProxyBypassReason? = null,
+    )
+
+    data class ConnectionHop(
+        val isJumpHost: Boolean = false,
+        val jumpIndex: Int = 0,
+        val jumpTotal: Int = 0,
+        val targetHost: String = StringUtils.EMPTY,
+        val targetPort: Int = 0,
+        val viaJumpHost: String? = null,
+    ) {
+        companion object {
+            val Direct = ConnectionHop()
+        }
     }
 
     data class ConnectionProgress(
@@ -99,10 +127,77 @@ object SshClients {
         val session: ClientSession? = null,
         val algorithms: Map<KexProposalOption, String>? = null,
         val error: Throwable? = null,
+        val hop: ConnectionHop = ConnectionHop.Direct,
+        val proxy: ConnectionProxyInfo? = null,
+        val forwardTarget: String? = null,
     )
 
     fun interface ConnectionProgressListener {
         fun onProgress(progress: ConnectionProgress)
+    }
+
+    internal fun connectionHopForIndex(
+        index: Int,
+        jumpTotal: Int,
+        originalHost: Host,
+        viaJumpHost: String?,
+    ): ConnectionHop {
+        val isJumpHost = index < jumpTotal
+        return ConnectionHop(
+            isJumpHost = isJumpHost,
+            jumpIndex = if (isJumpHost) index + 1 else 0,
+            jumpTotal = jumpTotal,
+            targetHost = originalHost.host,
+            targetPort = originalHost.port,
+            viaJumpHost = viaJumpHost,
+        )
+    }
+
+    internal fun resolveConnectionProxy(
+        host: Host,
+        dialHost: String,
+        viaJumpHost: Boolean,
+    ): ConnectionProxyInfo {
+        if (host.proxy.type == ProxyType.No) {
+            return ConnectionProxyInfo(active = false, configuredType = ProxyType.No)
+        }
+        val username = when (host.proxy.type) {
+            ProxyType.SOCKS5 -> if (host.proxy.authenticationType == AuthenticationType.Password) {
+                host.proxy.username.ifBlank { null }
+            } else {
+                null
+            }
+
+            ProxyType.HTTP -> host.proxy.username.ifBlank { null }
+            ProxyType.No -> null
+        }
+        if (viaJumpHost) {
+            return ConnectionProxyInfo(
+                active = false,
+                configuredType = host.proxy.type,
+                host = host.proxy.host,
+                port = host.proxy.port,
+                username = username,
+                bypassReason = ProxyBypassReason.JumpHostForwarding,
+            )
+        }
+        if (dialHost == SshdSocketAddress.LOCALHOST_IPV4) {
+            return ConnectionProxyInfo(
+                active = false,
+                configuredType = host.proxy.type,
+                host = host.proxy.host,
+                port = host.proxy.port,
+                username = username,
+                bypassReason = ProxyBypassReason.LoopbackTarget,
+            )
+        }
+        return ConnectionProxyInfo(
+            active = true,
+            configuredType = host.proxy.type,
+            host = host.proxy.host,
+            port = host.proxy.port,
+            username = username,
+        )
     }
 
     val HOST_KEY = AttributeRepository.AttributeKey<Host>()
@@ -192,7 +287,8 @@ object SshClients {
 
         // 如果没有跳板机直接连接
         if (h.options.jumpHosts.isEmpty()) {
-            return doOpenSession(h, client, progressListener = progressListener)
+            val hop = connectionHopForIndex(0, 0, h, null)
+            return doOpenSession(h, client, hop = hop, progressListener = progressListener)
         }
 
         val jumpHosts = mutableListOf<Host>()
@@ -208,28 +304,45 @@ object SshClients {
             jumpHosts.add(e)
         }
 
+        val jumpTotal = jumpHosts.size
+
         // 最后一跳是目标机器
         jumpHosts.add(h)
 
         val sessions = mutableListOf<ClientSession>()
+        var dialOverride: SshdSocketAddress? = null
+        var previousJumpHostName: String? = null
         for (i in 0 until jumpHosts.size) {
-            val currentHost = jumpHosts[i]
-            sessions.add(doOpenSession(currentHost, client, i != 0, progressListener))
+            val originalHost = jumpHosts[i]
+            val currentHost = dialOverride?.let { originalHost.copy(host = it.hostName, port = it.port) } ?: originalHost
+            val hop = connectionHopForIndex(i, jumpTotal, originalHost, previousJumpHostName)
+            val session = doOpenSession(currentHost, client, i != 0, hop, progressListener)
+            sessions.add(session)
 
             // 如果有下一跳
             if (i < jumpHosts.size - 1) {
                 val nextHost = jumpHosts[i + 1]
+                progressListener.onProgress(
+                    ConnectionProgress(
+                        stage = ConnectionStage.JumpForwarding,
+                        host = currentHost,
+                        session = session,
+                        hop = hop,
+                        forwardTarget = sshEndpointDisplay(nextHost.host, nextHost.port),
+                    )
+                )
                 // 通过 currentHost 的 Session 将远程端口映射到本地
-                val address = sessions.last().startLocalPortForwarding(
+                val address = session.startLocalPortForwarding(
                     SshdSocketAddress.LOCALHOST_ADDRESS,
                     SshdSocketAddress(nextHost.host, nextHost.port),
                 )
                 if (log.isInfoEnabled) {
-                    log.info("jump host: ${currentHost.host}:${currentHost.port} , next host: ${nextHost.host}:${nextHost.port} , local address: ${address.hostName}:${address.port}")
+                    log.info("jump host: ${originalHost.host}:${originalHost.port} , next host: ${nextHost.host}:${nextHost.port} , local address: ${address.hostName}:${address.port}")
                 }
-                // 映射完毕之后修改Host和端口
-                jumpHosts[i + 1] =
-                    nextHost.copy(host = address.hostName, port = address.port)
+                dialOverride = address
+                previousJumpHostName = originalHost.name.ifBlank {
+                    sshEndpointDisplay(originalHost.host, originalHost.port)
+                }
             }
         }
 
@@ -288,6 +401,7 @@ object SshClients {
         host: Host,
         client: SshClient,
         middleware: Boolean = false,
+        hop: ConnectionHop = ConnectionHop(targetHost = host.host, targetPort = host.port),
         progressListener: ConnectionProgressListener = ConnectionProgressListener {},
     ): ClientSession {
         val entry = HostConfigEntry()
@@ -318,8 +432,16 @@ object SshClients {
         }
 
         val timeout = Duration.ofSeconds(host.options.extras["timeout"]?.toLongOrNull() ?: 60)
-        progressListener.onProgress(ConnectionProgress(ConnectionStage.Connecting, host))
-        val connectionListener = ConnectionSessionListener(host, progressListener)
+        val proxyInfo = resolveConnectionProxy(host, host.host, hop.viaJumpHost != null)
+        progressListener.onProgress(
+            ConnectionProgress(
+                stage = ConnectionStage.Connecting,
+                host = host,
+                hop = hop,
+                proxy = proxyInfo,
+            )
+        )
+        val connectionListener = ConnectionSessionListener(host, hop, progressListener)
         client.addSessionListener(connectionListener)
         val session = try {
             client.connect(entry).verify(timeout).session
@@ -357,6 +479,7 @@ object SshClients {
                         host,
                         session,
                         session.clientKexProposals.toMap(),
+                        hop = hop,
                     )
                 )
             }
@@ -367,6 +490,7 @@ object SshClients {
                         host,
                         session,
                         session.serverKexProposals.toMap(),
+                        hop = hop,
                     )
                 )
             }
@@ -377,6 +501,7 @@ object SshClients {
                         host,
                         session,
                         error = connectionListener.failureReason() ?: session.getAttribute(KEX_FAILURE),
+                        hop = hop,
                     )
                 )
             }
@@ -387,12 +512,15 @@ object SshClients {
         val algorithmExtras = client.properties[ALGORITHM_EXTRAS] as? Map<String, String> ?: host.options.extras
         val warnings = SshAlgorithms.negotiatedWarnings(algorithmExtras, session.kexNegotiationResult)
         if (warnings.isNotEmpty()) {
-            progressListener.onProgress(ConnectionProgress(ConnectionStage.AlgorithmWarning, host, session))
+            progressListener.onProgress(ConnectionProgress(ConnectionStage.AlgorithmWarning, host, session, hop = hop))
             val owner = client.properties["owner"] as Window?
             val confirmed = SshAlgorithmWarningDialog.confirm(
                 owner,
                 host.name,
-                "${host.host}:${host.port}",
+                sshEndpointDisplay(
+                    hop.targetHost.ifBlank { host.host },
+                    hop.targetPort.takeIf { it > 0 } ?: host.port,
+                ),
                 warnings,
             )
             if (!confirmed) {
@@ -409,7 +537,7 @@ object SshClients {
         }
 
         try {
-            progressListener.onProgress(ConnectionProgress(ConnectionStage.Authenticating, host, session))
+            progressListener.onProgress(ConnectionProgress(ConnectionStage.Authenticating, host, session, hop = hop))
             if (!session.auth().verify(timeout).await(timeout)) {
                 throw SshException("Authentication failed")
             }
@@ -422,18 +550,19 @@ object SshClients {
                 host.copy(
                     authentication = askUserInfo.authentication,
                     username = askUserInfo.username
-                ), client, middleware, progressListener
+                ), client, middleware, hop, progressListener
             )
         }
 
         session.setAttribute(HOST_KEY, host)
-        progressListener.onProgress(ConnectionProgress(ConnectionStage.Authenticated, host, session))
+        progressListener.onProgress(ConnectionProgress(ConnectionStage.Authenticated, host, session, hop = hop))
 
         return session
     }
 
     private class ConnectionSessionListener(
         private val host: Host,
+        private val hop: ConnectionHop,
         private val progressListener: ConnectionProgressListener,
     ) : SessionListener {
         private val sessionRef = AtomicReference<ClientSession>()
@@ -469,7 +598,7 @@ object SshClients {
             val clientSession = current(session) ?: return
             if (serverIdentificationReported.compareAndSet(false, true)) {
                 progressListener.onProgress(
-                    ConnectionProgress(ConnectionStage.ServerIdentified, host, clientSession)
+                    ConnectionProgress(ConnectionStage.ServerIdentified, host, clientSession, hop = hop)
                 )
             }
         }
@@ -489,6 +618,7 @@ object SshClients {
                     host,
                     clientSession,
                     serverProposal.toMap(),
+                    hop = hop,
                 )
             )
         }
@@ -510,6 +640,7 @@ object SshClients {
                         host,
                         clientSession,
                         negotiatedOptions.toMap(),
+                        hop = hop,
                     )
                 )
             } else {
@@ -541,13 +672,14 @@ object SshClients {
                             host,
                             clientSession,
                             proposal,
+                            hop = hop,
                         )
                     )
                 }
             }
             if (transportReported.compareAndSet(false, true)) {
                 progressListener.onProgress(
-                    ConnectionProgress(ConnectionStage.TransportConnected, host, clientSession)
+                    ConnectionProgress(ConnectionStage.TransportConnected, host, clientSession, hop = hop)
                 )
             }
         }
@@ -566,6 +698,7 @@ object SshClients {
                     host,
                     session,
                     error = reason,
+                    hop = hop,
                 )
             )
         }

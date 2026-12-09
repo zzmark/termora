@@ -12,7 +12,7 @@
 | macOS 内置 FreeRDP 客户端 | 随包编译打包打补丁的 FreeRDP 3.34.1（`sdl-freerdp`）及非系统动态库，独立窗口运行并支持 VideoToolbox H.264、动态显示、MacAudio 与管道传密 | [RDP 主机设置](features/rdp.md)、[macOS FreeRDP 构建](development/freerdp-macos.md) |
 | RDP 代理与 SSH 跳板机 | Windows（内嵌与外部）及 macOS FreeRDP 均支持 HTTP `CONNECT`、SOCKS5 代理以及单跳/多跳 SSH 跳板机本地 TCP 转发 | [RDP 主机设置](features/rdp.md) |
 | SSH 终端系统状态栏 | 底部单行状态栏展示主机、CPU 及 32 次采样历史、内存、网络上传/下载、当前用户与存储挂载点，共享短期 Exec 采集，支持右键复制、模块显隐与开关 | [SSH 系统状态栏](features/ssh-system-status.md) |
-| SSH 算法策略与连接诊断 | 按主机配置 SSH 版本与五类算法三段策略（正常/警告/禁用），未自定义时展示实时默认列表并仅持久化真实自定义策略；认证前弱算法弹窗确认，普通模式输出明确 KEX 失败原因，统一 Debug 开关查看完整握手提议 | [SSH 算法策略与诊断](features/ssh-algorithms.md) |
+| SSH 算法策略与连接诊断 | 按主机配置 SSH 版本与五类算法三段策略（正常/警告/禁用），未自定义时展示实时默认列表并仅持久化真实自定义策略；认证前弱算法弹窗确认，连接日志带毫秒时间戳、跳板前缀区分（`[SSH][跳板]` / `[SSH][跳板 i/N]`）及每跳代理状态输出，普通模式输出明确 KEX 失败原因，统一 Debug 开关查看完整握手提议 | [SSH 算法策略与诊断](features/ssh-algorithms.md) |
 | 终端录制与 zstd 压缩 | 支持 asciicast v3 录制与可选键盘输入录制、日志浏览器回放 v2/v3（倍速/暂停/进度跳转与控制序列隔离）、后台 zstd 压缩与重启恢复补压 | [终端录制与回放](features/terminal-recording.md) |
 | 自定义终端主题 | 「设置 → 主题颜色」基于 `Custom Light`/`Custom Dark` 基底复制、重命名、删除、重置与编辑 24 项颜色，修改后热重载生效并联动外观设置 | [自定义终端主题](features/custom-themes.md) |
 | 主机标签页颜色 | 为主机配置预设色与自定义颜色（适配明暗主题叠加），在主机树与标签页右键提供统一入口并实时刷新同主机已打开标签页 | - |

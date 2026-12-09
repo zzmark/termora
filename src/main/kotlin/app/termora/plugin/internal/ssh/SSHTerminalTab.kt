@@ -25,6 +25,8 @@ import org.slf4j.LoggerFactory
 import java.awt.BorderLayout
 import java.awt.event.KeyEvent
 import java.nio.charset.StandardCharsets
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.SwingUtilities
@@ -60,6 +62,88 @@ internal fun sshDirectionalAlgorithmDetails(label: String, c2s: String?, s2c: St
             "$label (C2S): $clientToServer",
             "$label (S2C): $serverToClient",
         )
+    }
+}
+
+private val sshLogTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
+
+internal fun sshEndpointDisplay(host: String, port: Int, username: String? = null): String {
+    val formattedHost = if (host.contains(':') && !host.startsWith('[')) "[$host]" else host
+    val endpoint = "$formattedHost:$port"
+    return if (username.isNullOrBlank()) endpoint else "$username@$endpoint"
+}
+
+internal fun sshConnectionPrefix(hop: SshClients.ConnectionHop = SshClients.ConnectionHop.Direct): String {
+    if (!hop.isJumpHost) {
+        return "[SSH]"
+    }
+    val jumpLabel = if (hop.jumpTotal > 1 && hop.jumpIndex > 0) {
+        I18n.getString(
+            "termora.ssh.connection.jump-prefix-indexed",
+            hop.jumpIndex.toString(),
+            hop.jumpTotal.toString(),
+        )
+    } else {
+        I18n.getString("termora.ssh.connection.jump-prefix")
+    }
+    return "[SSH][$jumpLabel]"
+}
+
+internal fun formatSshConnectionStatusLine(
+    message: String,
+    hop: SshClients.ConnectionHop = SshClients.ConnectionHop.Direct,
+    timestamp: LocalTime = LocalTime.now(),
+): String {
+    return "[${timestamp.format(sshLogTimeFormatter)}] ${sshConnectionPrefix(hop)} $message"
+}
+
+internal fun sshConnectingAddressMessage(
+    host: Host,
+    hop: SshClients.ConnectionHop = SshClients.ConnectionHop.Direct,
+): String {
+    val targetHost = hop.targetHost.ifBlank { host.host }
+    val targetPort = (hop.targetPort.takeIf { it > 0 } ?: host.port).toString()
+    return I18n.getString(
+        "termora.ssh.connection.connecting-address",
+        host.name,
+        targetHost,
+        targetPort,
+    )
+}
+
+internal fun sshProxyStatusMessage(
+    proxy: SshClients.ConnectionProxyInfo,
+    hop: SshClients.ConnectionHop = SshClients.ConnectionHop.Direct,
+): String {
+    if (proxy.active) {
+        return I18n.getString(
+            "termora.ssh.connection.proxy-active",
+            proxy.configuredType.name,
+            sshEndpointDisplay(proxy.host, proxy.port, proxy.username),
+        )
+    }
+    return when (proxy.bypassReason) {
+        SshClients.ProxyBypassReason.JumpHostForwarding -> I18n.getString(
+            "termora.ssh.connection.proxy-bypassed-by-jump",
+            hop.viaJumpHost.orEmpty(),
+            proxy.configuredType.name,
+            sshEndpointDisplay(proxy.host, proxy.port, proxy.username),
+        )
+
+        SshClients.ProxyBypassReason.LoopbackTarget -> I18n.getString(
+            "termora.ssh.connection.proxy-bypassed-loopback",
+            proxy.configuredType.name,
+            sshEndpointDisplay(proxy.host, proxy.port, proxy.username),
+        )
+
+        null -> {
+            val viaJumpHost = hop.viaJumpHost
+            if (!viaJumpHost.isNullOrBlank()) {
+                I18n.getString("termora.ssh.connection.proxy-none-via-jump", viaJumpHost)
+            } else {
+                I18n.getString("termora.ssh.connection.proxy-none-direct")
+            }
+        }
     }
 }
 
@@ -153,7 +237,7 @@ class SSHTerminalTab(
         // 隐藏提示
         withContext(Dispatchers.Swing) {
             if (debug) {
-                terminal.write("[SSH] ${I18n.getString("termora.ssh.connection.connected")}\r\n\r\n")
+                terminal.write("${formatSshConnectionStatusLine(I18n.getString("termora.ssh.connection.connected"))}\r\n\r\n")
             } else {
                 terminal.clearScreen()
             }
@@ -195,14 +279,18 @@ class SSHTerminalTab(
             try {
                 SshClients.openTunneling(session, host, tunneling)
                 withContext(Dispatchers.Swing) {
-                    terminal.write("Start [${tunneling.name}] port forwarding successfully.\r\n")
+                    terminal.write(
+                        "${formatSshConnectionStatusLine("Start [${tunneling.name}] port forwarding successfully.")}\r\n"
+                    )
                 }
             } catch (e: Exception) {
                 if (log.isErrorEnabled) {
                     log.error("Start [${tunneling.name}] port forwarding failed: {}", e.message, e)
                 }
                 withContext(Dispatchers.Swing) {
-                    terminal.write("Start [${tunneling.name}] port forwarding failed: ${e.message}\r\n")
+                    terminal.write(
+                        "${formatSshConnectionStatusLine("Start [${tunneling.name}] port forwarding failed: ${e.message}")}\r\n"
+                    )
                 }
             }
 
@@ -224,54 +312,77 @@ class SSHTerminalTab(
 
     private fun onConnectionProgress(progress: SshClients.ConnectionProgress) {
         val currentHost = progress.host
+        val hop = progress.hop
         when (progress.stage) {
-            SshClients.ConnectionStage.Connecting -> writeConnectionStatus(
-                I18n.getString(
-                    "termora.ssh.connection.connecting-address",
-                    currentHost.name,
-                    currentHost.host,
-                    currentHost.port,
+            SshClients.ConnectionStage.Connecting -> {
+                val now = LocalTime.now()
+                writeConnectionStatus(
+                    sshConnectingAddressMessage(currentHost, hop),
+                    hop = hop,
+                    timestamp = now,
                 )
-            )
+                val proxy = progress.proxy ?: SshClients.resolveConnectionProxy(
+                    currentHost,
+                    currentHost.host,
+                    hop.viaJumpHost != null,
+                )
+                writeConnectionStatus(
+                    sshProxyStatusMessage(proxy, hop),
+                    hop = hop,
+                    timestamp = now,
+                )
+            }
 
             SshClients.ConnectionStage.TransportConnected -> writeConnectionStatus(
-                I18n.getString("termora.ssh.connection.transport-connected")
+                I18n.getString("termora.ssh.connection.transport-connected"),
+                hop = hop,
             )
 
             SshClients.ConnectionStage.ServerIdentified -> {
                 val session = progress.session ?: return
-                writeConnectionStatus(sshServerIdentificationMessage(session.serverVersion))
+                writeConnectionStatus(sshServerIdentificationMessage(session.serverVersion), hop = hop)
             }
 
             SshClients.ConnectionStage.ClientAlgorithmsOffered -> writeAlgorithmGroup(
                 "termora.ssh.connection.client-offered-algorithms",
                 progress.algorithms,
+                hop,
             )
 
             SshClients.ConnectionStage.ServerAlgorithmsOffered -> writeAlgorithmGroup(
                 "termora.ssh.connection.server-offered-algorithms",
                 progress.algorithms,
+                hop,
             )
 
             SshClients.ConnectionStage.AlgorithmsNegotiated -> writeAlgorithmGroup(
                 "termora.ssh.connection.negotiated-algorithms",
                 progress.algorithms,
+                hop,
             )
 
             SshClients.ConnectionStage.KeyExchangeFailed -> {
-                writeConnectionStatus(I18n.getString("termora.ssh.connection.kex-failed"))
+                writeConnectionStatus(I18n.getString("termora.ssh.connection.kex-failed"), hop = hop)
                 val reason = progress.error?.let(::sshFailureReason)
                     ?: I18n.getString("termora.ssh.connection.kex-failed")
                 writeConnectionStatus(
                     I18n.getString("termora.ssh.connection.kex-failure-reason", reason),
+                    hop = hop,
                 )
                 if (log.isWarnEnabled) {
-                    log.warn("SSH connection [{}] key exchange failed: {}", host.name, reason, progress.error)
+                    log.warn(
+                        "SSH connection [{}] {} key exchange failed: {}",
+                        host.name,
+                        sshConnectionPrefix(hop),
+                        reason,
+                        progress.error,
+                    )
                 }
             }
 
             SshClients.ConnectionStage.AlgorithmWarning -> writeConnectionStatus(
-                I18n.getString("termora.ssh.connection.algorithm-warning")
+                I18n.getString("termora.ssh.connection.algorithm-warning"),
+                hop = hop,
             )
 
             SshClients.ConnectionStage.Authenticating -> {
@@ -280,28 +391,47 @@ class SSHTerminalTab(
                         "termora.ssh.connection.authentication-method",
                         sshAuthenticationMethodName(currentHost.authentication.type),
                     ),
+                    hop = hop,
                     debugOnly = true,
                 )
                 writeConnectionStatus(
-                    I18n.getString("termora.ssh.connection.authenticating", currentHost.username)
+                    I18n.getString("termora.ssh.connection.authenticating", currentHost.username),
+                    hop = hop,
                 )
             }
 
             SshClients.ConnectionStage.Authenticated -> writeConnectionStatus(
-                I18n.getString("termora.ssh.connection.authenticated")
+                I18n.getString("termora.ssh.connection.authenticated"),
+                hop = hop,
+            )
+
+            SshClients.ConnectionStage.JumpForwarding -> writeConnectionStatus(
+                I18n.getString("termora.ssh.connection.jump-forwarding", progress.forwardTarget.orEmpty()),
+                hop = hop,
             )
         }
     }
 
-    private fun writeAlgorithmGroup(titleKey: String, algorithms: Map<KexProposalOption, String>?) {
+    private fun writeAlgorithmGroup(
+        titleKey: String,
+        algorithms: Map<KexProposalOption, String>?,
+        hop: SshClients.ConnectionHop,
+    ) {
+        val timestamp = LocalTime.now()
         writeConnectionStatus(
             I18n.getString(titleKey),
+            hop = hop,
             debugOnly = true,
+            timestamp = timestamp,
         )
-        writeAlgorithmDetails(algorithms.orEmpty())
+        writeAlgorithmDetails(algorithms.orEmpty(), hop, timestamp)
     }
 
-    private fun writeAlgorithmDetails(algorithms: Map<KexProposalOption, String>) {
+    private fun writeAlgorithmDetails(
+        algorithms: Map<KexProposalOption, String>,
+        hop: SshClients.ConnectionHop,
+        timestamp: LocalTime,
+    ) {
         val details = mutableListOf(
             "${I18n.getString("termora.new-host.ssh.key-exchange")}: ${algorithms[KexProposalOption.ALGORITHMS].orEmpty()}",
             "${I18n.getString("termora.new-host.ssh.host-key")}: ${algorithms[KexProposalOption.SERVERKEYS].orEmpty()}",
@@ -321,15 +451,21 @@ class SSHTerminalTab(
             algorithms[KexProposalOption.C2SCOMP],
             algorithms[KexProposalOption.S2CCOMP],
         )
-        details.forEach { writeConnectionStatus(it, debugOnly = true) }
+        details.forEach { writeConnectionStatus(it, hop = hop, debugOnly = true, timestamp = timestamp) }
     }
 
-    private fun writeConnectionStatus(message: String, debugOnly: Boolean = false) {
+    private fun writeConnectionStatus(
+        message: String,
+        hop: SshClients.ConnectionHop = SshClients.ConnectionHop.Direct,
+        debugOnly: Boolean = false,
+        timestamp: LocalTime = LocalTime.now(),
+    ) {
         if (debugOnly && !debug) {
             return
         }
 
-        val write = { terminal.write("[SSH] $message\r\n") }
+        val line = formatSshConnectionStatusLine(message, hop, timestamp)
+        val write = { terminal.write("$line\r\n") }
         if (SwingUtilities.isEventDispatchThread()) {
             write()
         } else {
@@ -337,7 +473,7 @@ class SSHTerminalTab(
         }
 
         if (debug && log.isInfoEnabled) {
-            log.info("SSH connection [{}]: {}", host.name, message)
+            log.info("SSH connection [{}] {}: {}", host.name, sshConnectionPrefix(hop), message)
         }
     }
 
