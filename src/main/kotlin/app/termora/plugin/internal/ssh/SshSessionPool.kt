@@ -1,5 +1,6 @@
 package app.termora.plugin.internal.ssh
 
+import app.termora.Disposable
 import org.apache.sshd.client.SshClient
 import org.apache.sshd.client.channel.ChannelExec
 import org.apache.sshd.client.channel.ChannelShell
@@ -22,24 +23,57 @@ import java.net.SocketAddress
 import java.nio.charset.Charset
 import java.time.Duration
 import java.util.*
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.function.Function
 
 internal object SshSessionPool {
+    private val lock = Any()
     private val map = WeakHashMap<ClientSession, MyClientSession>()
+    private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
     fun register(session: ClientSession, client: SshClient): ClientSession {
-        if (session is MyClientSession) {
-            session.refCount.incrementAndGet()
-            return session
+        val registered = if (session is MyClientSession) {
+            synchronized(lock) {
+                session.refCount.incrementAndGet()
+            }
+            session
+        } else {
+            synchronized(lock) {
+                val delegate = map[session] ?: MyClientSession(client, session)
+                map[session] = delegate
+                delegate.refCount.incrementAndGet()
+                delegate
+            }
         }
+        notifyChanged()
+        return registered
+    }
 
-        synchronized(session) {
-            val delegate = map[session] ?: MyClientSession(client, session)
-            map[session] = delegate
-            delegate.refCount.incrementAndGet()
-            return delegate
+    fun referenceCount(session: ClientSession?): Int {
+        if (session == null) return 0
+        if (session is MyClientSession) {
+            return session.refCount.get().coerceAtLeast(0)
+        }
+        synchronized(lock) {
+            return map[session]?.refCount?.get()?.coerceAtLeast(0)
+                ?: if (session.isOpen) 1 else 0
+        }
+    }
+
+    fun addChangeListener(listener: () -> Unit): Disposable {
+        listeners.add(listener)
+        return object : Disposable {
+            override fun dispose() {
+                listeners.remove(listener)
+            }
+        }
+    }
+
+    private fun notifyChanged() {
+        for (listener in listeners) {
+            runCatching { listener() }
         }
     }
 
@@ -252,11 +286,25 @@ internal object SshSessionPool {
         }
 
         override fun close(immediately: Boolean): CloseFuture? {
-            synchronized(delegate) {
-                if (refCount.decrementAndGet() < 1) {
-                    delegate.close(immediately).await()
-                    return client.close(immediately)
+            var shouldClose = false
+            var changed = false
+            synchronized(lock) {
+                val current = refCount.get()
+                if (current > 0) {
+                    val remaining = refCount.decrementAndGet()
+                    changed = true
+                    if (remaining < 1) {
+                        map.remove(delegate)
+                        shouldClose = true
+                    }
                 }
+            }
+            if (changed) {
+                notifyChanged()
+            }
+            if (shouldClose) {
+                delegate.close(immediately).await()
+                return client.close(immediately)
             }
             return DefaultCloseFuture(this, this).apply { setClosed() }
         }

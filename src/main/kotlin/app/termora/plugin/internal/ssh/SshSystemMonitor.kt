@@ -6,6 +6,7 @@ import kotlinx.coroutines.swing.Swing
 import org.apache.sshd.client.channel.ChannelExec
 import org.apache.sshd.client.channel.ClientChannelEvent
 import org.apache.sshd.client.session.ClientSession
+import org.apache.sshd.common.AttributeRepository
 import java.io.ByteArrayOutputStream
 import java.time.Duration
 import java.util.EnumSet
@@ -155,6 +156,7 @@ internal fun loadSystemStatusScript(): String =
 /** One collector per SSH tab. All subscribers receive immutable snapshots on the EDT. */
 internal class SshSystemMonitor : Disposable {
     companion object {
+        internal val INTERNAL_PROBE_CHANNEL = AttributeRepository.AttributeKey<Boolean>()
         private val systemStatusScript by lazy { loadSystemStatusScript() }
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -240,6 +242,7 @@ internal class SshSystemMonitor : Disposable {
 
     private fun collect(session: ClientSession, details: Boolean, token: Int): String {
         val exec = session.createExecChannel("TERMORA_DETAILS=${if (details) 1 else 0}; $systemStatusScript")
+        exec.setAttribute(INTERNAL_PROBE_CHANNEL, true)
         synchronized(this) {
             if (token != generation) {
                 exec.close(true)

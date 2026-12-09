@@ -21,12 +21,15 @@ import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.common.future.CloseFuture
 import org.apache.sshd.common.future.SshFutureListener
 import org.apache.sshd.common.kex.KexProposalOption
+import org.apache.sshd.common.session.Session
+import org.apache.sshd.common.session.SessionListener
 import org.slf4j.LoggerFactory
 import java.awt.BorderLayout
 import java.awt.event.KeyEvent
 import java.nio.charset.StandardCharsets
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.SwingUtilities
@@ -163,6 +166,12 @@ class SSHTerminalTab(
     private val tab get() = this
     private val debug get() = DatabaseManager.getInstance().terminal.debug
     internal val systemMonitor = SshSystemMonitor()
+    private val connectionInfoListeners = CopyOnWriteArrayList<() -> Unit>()
+    @Volatile
+    private var connectionState: SshConnectionState = SshConnectionState.Connecting
+    @Volatile
+    private var lastConnectionSnapshot: SshConnectionInfoSnapshot? = null
+    private var connectionSessionListener: Pair<ClientSession, SessionListener>? = null
 
     init {
         terminalPanel.dropFiles = false
@@ -212,6 +221,10 @@ class SSHTerminalTab(
 
 
     private suspend fun doOpenPtyConnector(): PtyConnector {
+        if (handler.session == null) {
+            connectionState = SshConnectionState.Connecting
+            notifyConnectionInfoChanged()
+        }
 
         // 连接提示
         withContext(Dispatchers.Swing) {
@@ -255,6 +268,9 @@ class SSHTerminalTab(
             }
 
             systemMonitor.start(session)
+            connectionState = SshConnectionState.Connected
+            attachConnectionSessionListener(session)
+            notifyConnectionInfoChanged()
 
         }
 
@@ -355,11 +371,14 @@ class SSHTerminalTab(
                 hop,
             )
 
-            SshClients.ConnectionStage.AlgorithmsNegotiated -> writeAlgorithmGroup(
-                "termora.ssh.connection.negotiated-algorithms",
-                progress.algorithms,
-                hop,
-            )
+            SshClients.ConnectionStage.AlgorithmsNegotiated -> {
+                writeAlgorithmGroup(
+                    "termora.ssh.connection.negotiated-algorithms",
+                    progress.algorithms,
+                    hop,
+                )
+                notifyConnectionInfoChanged()
+            }
 
             SshClients.ConnectionStage.KeyExchangeFailed -> {
                 writeConnectionStatus(I18n.getString("termora.ssh.connection.kex-failed"), hop = hop)
@@ -378,6 +397,7 @@ class SSHTerminalTab(
                         progress.error,
                     )
                 }
+                notifyConnectionInfoChanged()
             }
 
             SshClients.ConnectionStage.AlgorithmWarning -> writeConnectionStatus(
@@ -400,10 +420,13 @@ class SSHTerminalTab(
                 )
             }
 
-            SshClients.ConnectionStage.Authenticated -> writeConnectionStatus(
-                I18n.getString("termora.ssh.connection.authenticated"),
-                hop = hop,
-            )
+            SshClients.ConnectionStage.Authenticated -> {
+                writeConnectionStatus(
+                    I18n.getString("termora.ssh.connection.authenticated"),
+                    hop = hop,
+                )
+                notifyConnectionInfoChanged()
+            }
 
             SshClients.ConnectionStage.JumpForwarding -> writeConnectionStatus(
                 I18n.getString("termora.ssh.connection.jump-forwarding", progress.forwardTarget.orEmpty()),
@@ -531,12 +554,70 @@ class SSHTerminalTab(
         return super.getData(dataKey)
     }
 
+    internal fun addConnectionInfoListener(listener: () -> Unit): Disposable {
+        connectionInfoListeners.add(listener)
+        return object : Disposable {
+            override fun dispose() {
+                connectionInfoListeners.remove(listener)
+            }
+        }
+    }
+
+    internal fun getConnectionInfoSnapshot(): SshConnectionInfoSnapshot {
+        val session = handler.session
+        if (session != null) {
+            return buildLiveConnectionSnapshot(host, session).also { lastConnectionSnapshot = it }
+        }
+        if (connectionState == SshConnectionState.Disconnected) {
+            return lastConnectionSnapshot?.markDisconnected()
+                ?: buildPendingConnectionSnapshot(host, SshConnectionState.Disconnected)
+        }
+        return buildPendingConnectionSnapshot(host, connectionState)
+    }
+
+    private fun notifyConnectionInfoChanged() {
+        for (listener in connectionInfoListeners) {
+            runCatching { listener() }
+        }
+    }
+
+    private fun attachConnectionSessionListener(session: ClientSession) {
+        detachConnectionSessionListener()
+        val listener = object : SessionListener {
+            override fun sessionEvent(s: Session, event: SessionListener.Event) {
+                if (event == SessionListener.Event.KeyEstablished) {
+                    notifyConnectionInfoChanged()
+                }
+            }
+
+            override fun sessionClosed(s: Session) {
+                if (connectionState != SshConnectionState.Disconnected) {
+                    lastConnectionSnapshot = buildLiveConnectionSnapshot(host, session).markDisconnected()
+                    connectionState = SshConnectionState.Disconnected
+                    notifyConnectionInfoChanged()
+                }
+            }
+        }
+        session.addSessionListener(listener)
+        connectionSessionListener = session to listener
+    }
+
+    private fun detachConnectionSessionListener() {
+        val current = connectionSessionListener ?: return
+        connectionSessionListener = null
+        runCatching { current.first.removeSessionListener(current.second) }
+    }
+
     override fun stop() {
         systemMonitor.stop()
         if (mutex.tryLock()) {
             try {
+                handler.session?.let { lastConnectionSnapshot = buildLiveConnectionSnapshot(host, it) }
+                detachConnectionSessionListener()
                 super.stop()
                 handler.close()
+                connectionState = SshConnectionState.Disconnected
+                notifyConnectionInfoChanged()
             } finally {
                 mutex.unlock()
             }

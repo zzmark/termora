@@ -43,6 +43,13 @@
 | Debug 关闭 | 带时间戳的连接阶段、代理状态、跳板阶段与转发提示；KEX 失败时直接打印具体原因（例如 `Unable to negotiate key exchange...`） | 双方完整算法候选列表 |
 | Debug 开启 | 额外输出客户端/服务端完整 `KEXINIT` 提议、最终协商结果、当前配置认证方式及通道/转发细节 | 密码（含代理密码）、私钥内容或 Agent 凭据 |
 
+### 连接信息浮窗
+
+SSH 终端右上角浮动工具栏在「系统信息」旁提供「连接信息」按钮（`ConnectionInfoVisualWindow`，自动记忆开关与窗口位置）：
+
+- **展示内容**：目标主机、远端 SSH 版本、五类协商算法（密钥交换算法、主机密钥类型、加密算法、MAC 算法、压缩算法；C2S 与 S2C 一致时合并展示，不同步时分别列出）、会话数（`SshSessionPool` 共享引用与当前活跃非探针 SSH 通道数，使用跳板时附带链路会话总数）、代理状态（是否通过代理、协议类型及 `[用户名@]主机:端口`，绝不展示密码）以及跳板机汇总与每跳独立明细（连接状态、服务器版本、每跳代理状态、本地端口转发端点、五类协商算法与活跃通道数）。
+- **数据来源与操作**：全部直接读取本地 MINA `ClientSession` 与 `SshSessionPool` 元数据（零远端命令开销），支持事件驱动与每 2 秒自动刷新、手动刷新以及右上角或表格右键菜单「复制值 / 复制全部」。
+
 ### 持久化与 MINA 升级兼容
 
 配置存储在 `Host.options.extras`（`sshVersion`、`sshAlgorithmsCustomized` 与 `sshKeyExchangePolicy` / `sshHostKeyPolicy` / `sshCipherPolicy` / `sshMacPolicy` / `sshCompressionPolicy` 五个 version-1 JSON 策略键）：

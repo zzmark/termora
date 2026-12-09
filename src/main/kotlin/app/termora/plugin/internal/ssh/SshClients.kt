@@ -200,6 +200,23 @@ object SshClients {
         )
     }
 
+    data class ConnectionHopRecord(
+        val hostName: String,
+        val targetHost: String,
+        val targetPort: Int,
+        val username: String,
+        val hop: ConnectionHop,
+        val proxy: ConnectionProxyInfo,
+        val session: ClientSession,
+        val localForwardAddress: String? = null,
+    )
+
+    data class ConnectionChainInfo(
+        val target: ConnectionHopRecord,
+        val jumpHops: List<ConnectionHopRecord> = emptyList(),
+    )
+
+    val CONNECTION_CHAIN_KEY = AttributeRepository.AttributeKey<ConnectionChainInfo>()
     val HOST_KEY = AttributeRepository.AttributeKey<Host>()
     private val KEX_FAILURE = AttributeRepository.AttributeKey<Throwable>()
     private val KEX_CLIENT_PROPOSAL_REPORTER =
@@ -288,7 +305,22 @@ object SshClients {
         // 如果没有跳板机直接连接
         if (h.options.jumpHosts.isEmpty()) {
             val hop = connectionHopForIndex(0, 0, h, null)
-            return doOpenSession(h, client, hop = hop, progressListener = progressListener)
+            val session = doOpenSession(h, client, hop = hop, progressListener = progressListener)
+            session.setAttribute(
+                CONNECTION_CHAIN_KEY,
+                ConnectionChainInfo(
+                    target = ConnectionHopRecord(
+                        hostName = h.name,
+                        targetHost = h.host,
+                        targetPort = h.port,
+                        username = session.username.orEmpty().ifBlank { h.username },
+                        hop = hop,
+                        proxy = resolveConnectionProxy(h, h.host, viaJumpHost = false),
+                        session = session,
+                    )
+                ),
+            )
+            return session
         }
 
         val jumpHosts = mutableListOf<Host>()
@@ -310,15 +342,18 @@ object SshClients {
         jumpHosts.add(h)
 
         val sessions = mutableListOf<ClientSession>()
+        val records = mutableListOf<ConnectionHopRecord>()
         var dialOverride: SshdSocketAddress? = null
         var previousJumpHostName: String? = null
         for (i in 0 until jumpHosts.size) {
             val originalHost = jumpHosts[i]
             val currentHost = dialOverride?.let { originalHost.copy(host = it.hostName, port = it.port) } ?: originalHost
             val hop = connectionHopForIndex(i, jumpTotal, originalHost, previousJumpHostName)
+            val proxy = resolveConnectionProxy(currentHost, currentHost.host, hop.viaJumpHost != null)
             val session = doOpenSession(currentHost, client, i != 0, hop, progressListener)
             sessions.add(session)
 
+            var localForwardAddress: String? = null
             // 如果有下一跳
             if (i < jumpHosts.size - 1) {
                 val nextHost = jumpHosts[i + 1]
@@ -336,6 +371,7 @@ object SshClients {
                     SshdSocketAddress.LOCALHOST_ADDRESS,
                     SshdSocketAddress(nextHost.host, nextHost.port),
                 )
+                localForwardAddress = sshEndpointDisplay(address.hostName, address.port)
                 if (log.isInfoEnabled) {
                     log.info("jump host: ${originalHost.host}:${originalHost.port} , next host: ${nextHost.host}:${nextHost.port} , local address: ${address.hostName}:${address.port}")
                 }
@@ -344,9 +380,30 @@ object SshClients {
                     sshEndpointDisplay(originalHost.host, originalHost.port)
                 }
             }
+
+            records.add(
+                ConnectionHopRecord(
+                    hostName = originalHost.name,
+                    targetHost = originalHost.host,
+                    targetPort = originalHost.port,
+                    username = session.username.orEmpty().ifBlank { originalHost.username },
+                    hop = hop,
+                    proxy = proxy,
+                    session = session,
+                    localForwardAddress = localForwardAddress,
+                )
+            )
         }
 
-        return sessions.last()
+        val targetSession = sessions.last()
+        targetSession.setAttribute(
+            CONNECTION_CHAIN_KEY,
+            ConnectionChainInfo(
+                target = records.last(),
+                jumpHops = records.dropLast(1),
+            ),
+        )
+        return targetSession
     }
 
     internal fun openJumpHostForwarding(

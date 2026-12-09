@@ -766,6 +766,11 @@ class TerminalPanel @JvmOverloads constructor(
                         this
                     )
                 )
+            } else if (name == "ConnectionInformation") {
+                val sshTab = dataProvider.getData(DataProviders.TerminalTab) as? SSHTerminalTab
+                if (sshTab != null) {
+                    addVisualWindow(ConnectionInfoVisualWindow(sshTab, this))
+                }
             } else if (name == "Transfer") {
                 addVisualWindow(
                     TransferVisualWindow(
