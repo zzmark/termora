@@ -22,6 +22,7 @@
 ## 2. 增强与修复
 
 - **SSH Agent 跨平台端点隔离**：`SshAgentConfiguration` 在持久化与解析时隔离 Windows（Pageant 与 `\\.\pipe\...` / `//./pipe/...`）与 macOS/Linux Unix Socket，macOS 不持久化 `SSH_AUTH_SOCK`。
+- **SSH SOCKS5 代理握手修复**：新增符合 RFC 1928 / RFC 1929 的 `SshSocks5ClientConnector` 替换 JGit 7.8.1 存在 JGit #317 缺陷的 `Socks5ClientConnector`，完整消费服务端 CONNECT 响应（IPv4/IPv6/FQDN）并支持代理端域名解析与 TCP 分片交付，避免多余响应字节污染后续 SSH 握手流；同时遵循代理认证开关决定是否发送凭据。
 - **鼠标中键关闭标签页**：在终端标签页栏支持点击鼠标中键关闭可关闭标签页。
 - **退出确认条件优化**：关闭最后一个主窗口且当前没有已打开的连接标签页（含远端文件传输页与独立连接窗口）时跳过退出确认。详见 [退出确认](features/exit-confirmation.md)。
 - **主机属性保存更新修改时间**：在 `NewHostDialogV2` 保存已有主机属性时递增 `updateDate`，便于外部同步机制识别属性变更。

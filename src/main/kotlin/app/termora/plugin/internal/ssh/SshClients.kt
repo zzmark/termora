@@ -55,7 +55,6 @@ import org.eclipse.jgit.internal.transport.sshd.JGitClientSession
 import org.eclipse.jgit.internal.transport.sshd.JGitSshClient
 import org.eclipse.jgit.internal.transport.sshd.proxy.AbstractClientProxyConnector
 import org.eclipse.jgit.internal.transport.sshd.proxy.HttpClientConnector
-import org.eclipse.jgit.internal.transport.sshd.proxy.Socks5ClientConnector
 import org.eclipse.jgit.transport.CredentialsProvider
 import org.eclipse.jgit.transport.SshConstants
 import org.eclipse.jgit.transport.sshd.IdentityPasswordProvider
@@ -1016,11 +1015,12 @@ object SshClients {
                         if (host.proxy.password.isBlank()) null else host.proxy.password.toCharArray()
                     )
                 } else if (host.proxy.type == ProxyType.SOCKS5) {
-                    return Socks5ClientConnector(
-                        InetSocketAddress(host.proxy.host, host.proxy.port),
-                        remoteAddress,
-                        host.proxy.username.ifBlank { null },
-                        if (host.proxy.password.isBlank()) null else host.proxy.password.toCharArray()
+                    val usePassword = host.proxy.authenticationType == AuthenticationType.Password
+                    return SshSocks5ClientConnector(
+                        proxyAddress = InetSocketAddress(host.proxy.host, host.proxy.port),
+                        remoteAddress = InetSocketAddress.createUnresolved(remoteAddress.hostString, remoteAddress.port),
+                        proxyUser = if (usePassword) host.proxy.username.ifBlank { null } else null,
+                        proxyPassword = if (usePassword && host.proxy.password.isNotBlank()) host.proxy.password.toCharArray() else null,
                     )
                 }
                 return null
