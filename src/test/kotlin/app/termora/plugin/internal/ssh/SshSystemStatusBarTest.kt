@@ -5,6 +5,7 @@ import org.junit.jupiter.api.DisplayName
 import java.awt.Component
 import java.awt.Container
 import javax.swing.JLabel
+import javax.swing.JScrollPane
 import javax.swing.SwingUtilities
 import kotlin.test.*
 
@@ -13,6 +14,12 @@ class SshSystemStatusBarTest {
         is JLabel -> listOf(component)
         is Container -> component.components.flatMap(::labels)
         else -> emptyList()
+    }
+
+    private fun scrollPane(component: Component): JScrollPane? = when (component) {
+        is JScrollPane -> component
+        is Container -> component.components.firstNotNullOfOrNull(::scrollPane)
+        else -> null
     }
 
     @Test
@@ -80,5 +87,69 @@ class SshSystemStatusBarTest {
         assertEquals(2, second)
         preferences.toggle(StatusModule.Cpu)
         assertTrue(preferences.visible(StatusModule.Cpu))
+    }
+
+    @Test
+    @DisplayName("隐藏原生横向滚动条并在窄屏溢出时展示左右滚动按钮")
+    fun hidesHorizontalScrollbarAndControlsOverflowScrollButtons() {
+        SwingUtilities.invokeAndWait {
+            val monitor = SshSystemMonitor()
+            val bar = SshSystemStatusBar(Host(name = "test", protocol = "SSH"), monitor, StatusBarPreferences("") {})
+            try {
+                val scroll = assertNotNull(scrollPane(bar))
+                assertEquals(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER, scroll.horizontalScrollBarPolicy)
+                assertEquals(JScrollPane.VERTICAL_SCROLLBAR_NEVER, scroll.verticalScrollBarPolicy)
+
+                bar.setSize(1600, 29)
+                bar.doLayout()
+                assertFalse(bar.scrollControls.isVisible)
+                assertEquals(0, scroll.viewport.viewPosition.x)
+
+                bar.setSize(320, 29)
+                bar.doLayout()
+                assertTrue(bar.scrollControls.isVisible)
+                assertFalse(bar.leftScrollButton.isEnabled)
+                assertTrue(bar.rightScrollButton.isEnabled)
+
+                bar.rightScrollButton.doClick()
+                assertTrue(scroll.viewport.viewPosition.x > 0)
+                assertTrue(bar.leftScrollButton.isEnabled)
+
+                repeat(10) {
+                    if (bar.leftScrollButton.isEnabled) {
+                        bar.leftScrollButton.doClick()
+                    }
+                }
+                assertEquals(0, scroll.viewport.viewPosition.x)
+                assertFalse(bar.leftScrollButton.isEnabled)
+
+                bar.setSize(1600, 29)
+                bar.doLayout()
+                assertFalse(bar.scrollControls.isVisible)
+                assertEquals(0, scroll.viewport.viewPosition.x)
+            } finally {
+                bar.dispose()
+                monitor.dispose()
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("超长主机名限制显示宽度并保留完整文本与悬停详情")
+    fun capsHostLabelWidthAndPreservesFullHostnameInTextAndTooltip() {
+        SwingUtilities.invokeAndWait {
+            val longName = "very-long-production-kubernetes-worker-node-hostname-01.example.internal"
+            val monitor = SshSystemMonitor()
+            val bar = SshSystemStatusBar(Host(name = longName, host = "10.0.0.12", protocol = "SSH"), monitor, StatusBarPreferences("") {})
+            try {
+                val hostLabel = labels(bar).first { it.accessibleContext.accessibleName.startsWith(StatusModule.Host.title() + ":") }
+                assertTrue(hostLabel.preferredSize.width <= SshSystemStatusBar.MAX_HOST_WIDTH)
+                assertEquals(longName, hostLabel.text)
+                assertTrue(hostLabel.toolTipText.contains(longName))
+            } finally {
+                bar.dispose()
+                monitor.dispose()
+            }
+        }
     }
 }

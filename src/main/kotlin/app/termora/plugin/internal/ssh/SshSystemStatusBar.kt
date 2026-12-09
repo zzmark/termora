@@ -2,6 +2,7 @@ package app.termora.plugin.internal.ssh
 
 import app.termora.*
 import app.termora.database.DatabaseManager
+import com.formdev.flatlaf.FlatClientProperties
 import org.apache.commons.text.StringEscapeUtils
 import java.awt.*
 import java.awt.datatransfer.StringSelection
@@ -62,6 +63,10 @@ internal class SshSystemStatusBar(
     monitor: SshSystemMonitor,
     private val preferences: StatusBarPreferences = StatusBarPreferences.shared,
 ) : JPanel(BorderLayout()), Disposable {
+    companion object {
+        internal const val MAX_HOST_WIDTH = 180
+    }
+
     private val content = object : JPanel() {
         override fun getPreferredSize(): Dimension = super.getPreferredSize().apply { height = height.coerceAtLeast(28) }
     }.apply { layout = BoxLayout(this, BoxLayout.X_AXIS) }
@@ -71,30 +76,102 @@ internal class SshSystemStatusBar(
     private val storage = JPanel().apply { layout = BoxLayout(this, BoxLayout.X_AXIS) }
     private val disks = linkedMapOf<String, StatusLabel>()
     private var snapshot = SystemSnapshot()
+    private var scrollPane: JScrollPane? = null
+    internal val leftScrollButton: JButton = createScrollButton(Icons.left, -1)
+    internal val rightScrollButton: JButton = createScrollButton(Icons.right, 1)
+    internal val scrollControls = JPanel().apply {
+        layout = BoxLayout(this, BoxLayout.X_AXIS)
+        border = BorderFactory.createMatteBorder(0, 1, 0, 0, DynamicColor.BorderColor)
+        isVisible = false
+        add(leftScrollButton)
+        add(rightScrollButton)
+    }
     private val visibilityListener: () -> Unit = { rebuild() }
     private val subscription: Disposable
 
     init {
         border = BorderFactory.createMatteBorder(1, 0, 0, 0, DynamicColor.BorderColor)
         minimumSize = Dimension(0, 29)
-        content.border = BorderFactory.createEmptyBorder(0, 0, 0, 16)
-        val scroll = JScrollPane(content, JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED)
+        content.border = BorderFactory.createEmptyBorder(0, 0, 0, 8)
+        val scroll = JScrollPane(content, JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER)
         scroll.border = BorderFactory.createEmptyBorder()
+        scroll.minimumSize = Dimension(0, 28)
         scroll.viewport.background = background
         scroll.addMouseWheelListener {
-            scroll.horizontalScrollBar.value += it.wheelRotation * 32
+            scrollBy(it.wheelRotation * 48)
             it.consume()
         }
+        scrollPane = scroll
         installPopup(this, null)
         installPopup(content, null)
         installPopup(scroll.viewport, null)
+        installPopup(scrollControls, null)
         installPopup(storage, null)
         installPopup(history, StatusModule.History)
         labels.forEach { (module, label) -> installPopup(label, module) }
         add(scroll, BorderLayout.CENTER)
+        add(scrollControls, BorderLayout.EAST)
         preferences.listeners.add(visibilityListener)
         rebuild()
         subscription = monitor.subscribe(::update)
+    }
+
+    override fun updateUI() {
+        super.updateUI()
+        scrollPane?.viewport?.background = background
+    }
+
+    private fun createScrollButton(icon: Icon, direction: Int): JButton = JButton(icon).apply {
+        isFocusable = false
+        preferredSize = Dimension(22, 28)
+        minimumSize = preferredSize
+        maximumSize = preferredSize
+        putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON)
+        putClientProperty(FlatClientProperties.STYLE, mapOf("margin" to Insets(0, 2, 0, 2)))
+        addActionListener {
+            val step = (viewportWidth() / 2).coerceAtLeast(120)
+            scrollBy(direction * step)
+        }
+    }
+
+    private fun viewportWidth(): Int {
+        val scroll = scrollPane ?: return 0
+        return scroll.viewport.extentSize.width.takeIf { it > 0 } ?: scroll.width
+    }
+
+    internal fun scrollBy(delta: Int) {
+        val scroll = scrollPane ?: return
+        val extent = viewportWidth()
+        if (extent <= 0) return
+        val maxOffset = (content.preferredSize.width - extent).coerceAtLeast(0)
+        val targetX = (scroll.viewport.viewPosition.x + delta).coerceIn(0, maxOffset)
+        if (scroll.viewport.viewPosition.x != targetX || scroll.viewport.viewPosition.y != 0) {
+            scroll.viewport.viewPosition = Point(targetX, 0)
+        }
+        leftScrollButton.isEnabled = targetX > 0
+        rightScrollButton.isEnabled = targetX < maxOffset
+    }
+
+    override fun doLayout() {
+        val contentWidth = content.preferredSize.width
+        val overflow = width > 0 && contentWidth > width
+        if (scrollControls.isVisible != overflow) {
+            scrollControls.isVisible = overflow
+        }
+        super.doLayout()
+        val scroll = scrollPane ?: return
+        if (scroll.width > 0 && (scroll.viewport.width != scroll.width || !scroll.isValid)) {
+            scroll.doLayout()
+        }
+        val extent = viewportWidth()
+        val maxOffset = if (overflow) (contentWidth - extent).coerceAtLeast(0) else 0
+        val current = scroll.viewport.viewPosition
+        val targetX = if (overflow) current.x.coerceIn(0, maxOffset) else 0
+        if (current.x != targetX || current.y != 0) {
+            scroll.viewport.viewPosition = Point(targetX, 0)
+        }
+        leftScrollButton.isEnabled = overflow && targetX > 0
+        rightScrollButton.isEnabled = overflow && targetX < maxOffset
     }
 
     private fun rebuild() {
@@ -126,8 +203,15 @@ internal class SshSystemStatusBar(
             }
         }
         val connected = value.state != "disconnected"
-        set(StatusModule.Host, value.hostname.ifBlank { host.name },
-            "${host.host}:${host.port}\n${value.system}\n$unavailable".trim())
+        val hostTitle = value.hostname.ifBlank { host.name }
+        val hostDetails = buildList {
+            if (hostTitle.isNotBlank()) add(hostTitle)
+            val endpoint = "${host.host}:${host.port}"
+            if (host.host.isNotBlank() && hostTitle != host.host && hostTitle != endpoint) add(endpoint)
+            if (value.system.isNotBlank()) add(value.system)
+            add(unavailable)
+        }.joinToString("\n")
+        set(StatusModule.Host, hostTitle, hostDetails)
         set(StatusModule.Cpu, value.cpu?.let { "$it%" })
         set(StatusModule.Memory, value.memoryUsed?.let { used ->
             value.memoryTotal?.let { total -> "${formatStatusBytes(used)} / ${formatStatusBytes(total)}" }
@@ -223,6 +307,10 @@ internal class SshSystemStatusBar(
 
         override fun getPreferredSize(): Dimension {
             val size = super.getPreferredSize()
+            if (module == StatusModule.Host) {
+                size.width = size.width.coerceAtMost(MAX_HOST_WIDTH)
+                return size
+            }
             when (module) {
                 StatusModule.Cpu, StatusModule.Memory, StatusModule.Upload, StatusModule.Download -> Unit
                 else -> return size
