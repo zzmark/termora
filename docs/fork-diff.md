@@ -12,7 +12,7 @@
 | macOS 内置 FreeRDP 客户端 | 随包编译打包打补丁的 FreeRDP 3.34.1（`sdl-freerdp`）及非系统动态库，独立窗口运行并支持 VideoToolbox H.264、动态显示、MacAudio 与管道传密 | [RDP 主机设置](features/rdp.md)、[macOS FreeRDP 构建](development/freerdp-macos.md) |
 | RDP 代理与 SSH 跳板机 | Windows（内嵌与外部）及 macOS FreeRDP 均支持 HTTP `CONNECT`、SOCKS5 代理以及单跳/多跳 SSH 跳板机本地 TCP 转发 | [RDP 主机设置](features/rdp.md) |
 | SSH 终端系统状态栏 | 底部单行状态栏展示主机、CPU 及 32 次采样历史、内存、网络上传/下载、当前用户与存储挂载点，共享短期 Exec 采集，支持右键复制、模块显隐与开关 | [SSH 系统状态栏](features/ssh-system-status.md) |
-| SSH 算法策略与连接诊断 | 按主机配置 SSH 版本与五类算法三段策略（正常/警告/禁用），未自定义时展示实时默认列表并仅持久化真实自定义策略；认证前弱算法弹窗确认，连接日志带毫秒时间戳、跳板前缀区分（`[SSH][跳板]` / `[SSH][跳板 i/N]`）及每跳代理状态输出，浮动工具栏提供「连接信息」浮窗查看协商算法、会话/通道数、代理与跳板明细，普通模式输出明确 KEX 失败原因，统一 Debug 开关查看完整握手提议 | [SSH 算法策略与诊断](features/ssh-algorithms.md) |
+| SSH 算法策略与连接诊断 | 新增「设置 → SSH」全局默认页，实现 `SSH 连接 > 设置-SSH > MINA 默认` 三层算法继承与弱算法确认；按主机配置 SSH 版本与五类算法三段策略（正常/警告/禁用），连接日志带毫秒时间戳、跳板前缀区分（`[SSH][跳板]` / `[SSH][跳板 i/N]`）及每跳代理状态输出，浮动工具栏提供「连接信息」浮窗查看协商算法、会话/通道数、代理与跳板明细，普通模式输出明确 KEX 失败原因，统一 Debug 开关查看完整握手提议 | [SSH 算法策略与诊断](features/ssh-algorithms.md) |
 | 终端录制与 zstd 压缩 | 支持 asciicast v3 录制与可选键盘输入录制、日志浏览器回放 v2/v3（倍速/暂停/进度跳转与控制序列隔离）、后台 zstd 压缩与重启恢复补压 | [终端录制与回放](features/terminal-recording.md) |
 | 自定义终端主题 | 「设置 → 主题颜色」基于 `Custom Light`/`Custom Dark` 基底复制、重命名、删除、重置与编辑 24 项颜色，修改后热重载生效并联动外观设置 | [自定义终端主题](features/custom-themes.md) |
 | 主机标签页颜色 | 为主机配置预设色与自定义颜色（适配明暗主题叠加），在主机树与标签页右键提供统一入口并实时刷新同主机已打开标签页 | - |
@@ -21,7 +21,7 @@
 
 ## 2. 增强与修复
 
-- **SSH Agent 跨平台端点隔离**：`SshAgentConfiguration` 在持久化与解析时隔离 Windows（Pageant 与 `\\.\pipe\...` / `//./pipe/...`）与 macOS/Linux Unix Socket，macOS 不持久化 `SSH_AUTH_SOCK`。
+- **SSH Agent 跨平台端点隔离与默认回退**：「设置 → SSH」按平台独立保存默认 SSH Agent（不跨平台同步），主机下拉首项支持选择「默认值」并按 `SSH 连接 > 设置-SSH > 系统默认` 解析；`SshAgentConfiguration` 全平台支持自定义 Unix Socket / Named Pipe 并在遇到跨平台不兼容端点时回落到默认值，仅修改主机其他字段保存时保留原配置。
 - **SSH SOCKS5 代理握手修复**：新增符合 RFC 1928 / RFC 1929 的 `SshSocks5ClientConnector` 替换 JGit 7.8.1 存在 JGit #317 缺陷的 `Socks5ClientConnector`，完整消费服务端 CONNECT 响应（IPv4/IPv6/FQDN）并支持代理端域名解析与 TCP 分片交付，避免多余响应字节污染后续 SSH 握手流；同时遵循代理认证开关决定是否发送凭据。
 - **鼠标中键关闭标签页**：在终端标签页栏支持点击鼠标中键关闭可关闭标签页。
 - **退出确认条件优化**：关闭最后一个主窗口且当前没有已打开的连接标签页（含远端文件传输页与独立连接窗口）时跳过退出确认。详见 [退出确认](features/exit-confirmation.md)。

@@ -2,6 +2,7 @@ package app.termora.plugin.internal.ssh
 
 import app.termora.*
 import app.termora.account.AccountOwner
+import app.termora.database.DatabaseManager
 import app.termora.highlight.KeywordHighlight
 import app.termora.keymgr.KeyManager
 import app.termora.keymgr.KeyManagerDialog
@@ -16,6 +17,7 @@ import com.formdev.flatlaf.ui.FlatTextBorder
 import com.formdev.flatlaf.util.SystemInfo
 import com.jgoodies.forms.builder.FormBuilder
 import com.jgoodies.forms.layout.FormLayout
+import org.apache.commons.io.FileUtils
 import org.apache.commons.lang3.StringUtils
 import org.eclipse.jgit.internal.transport.sshd.agent.connector.PageantConnector
 import org.eclipse.jgit.internal.transport.sshd.agent.connector.UnixDomainSocketConnector
@@ -24,8 +26,8 @@ import java.awt.*
 import java.awt.event.*
 import javax.swing.*
 import javax.swing.event.DocumentEvent
-import javax.swing.table.DefaultTableCellRenderer
 import javax.swing.table.DefaultTableModel
+import javax.swing.text.JTextComponent
 
 @Suppress("CascadeIf")
 internal class SSHHostOptionsPane(private val accountOwner: AccountOwner) : OptionsPane() {
@@ -84,10 +86,7 @@ internal class SSHHostOptionsPane(private val accountOwner: AccountOwner) : Opti
         } else if (authenticationType == AuthenticationType.SSHAgent) {
             authentication = authentication.copy(
                 type = authenticationType,
-                password = SshAgentConfiguration.persistedValue(
-                    generalOption.sshAgentComboBox.selectedItem?.toString(),
-                    SystemInfo.isWindows,
-                )
+                password = generalOption.getSshAgentPersistedValue(),
             )
         }
 
@@ -155,7 +154,7 @@ internal class SSHHostOptionsPane(private val accountOwner: AccountOwner) : Opti
         } else if (host.authentication.type == AuthenticationType.PublicKey) {
             generalOption.publicKeyComboBox.selectedItem = host.authentication.password
         } else if (host.authentication.type == AuthenticationType.SSHAgent) {
-            generalOption.sshAgentComboBox.selectedItem = host.authentication.password
+            generalOption.setSshAgentPersistedValue(host.authentication.password)
         }
 
         proxyOption.proxyTypeComboBox.selectedItem = host.proxy.type
@@ -303,147 +302,32 @@ internal class SSHHostOptionsPane(private val accountOwner: AccountOwner) : Opti
 
 
     private inner class SSHAlgorithmsOption : JPanel(BorderLayout()), Option {
-        private val versionComboBox = FlatComboBox<SshVersion>()
-        private val customizedCheckBox = JCheckBox(I18n.getString("termora.new-host.ssh.customized"))
-        private val tabs = JTabbedPane()
-        private val algorithmLists = SshAlgorithmCategory.entries.associateWith { category ->
-            AlgorithmOrderPanel(SshAlgorithms.catalog(category))
-        }
-        private var savedCustomPolicies: Map<SshAlgorithmCategory, SshAlgorithmPolicy> = emptyMap()
+        private var globalExtras: Map<String, String> =
+            DatabaseManager.getInstanceOrNull()?.ssh?.algorithmExtras().orEmpty()
+        private val editor = SshAlgorithmsEditorPanel(
+            showVersionSelector = true,
+            customizedLabel = I18n.getString("termora.new-host.ssh.customized"),
+            customizedDescription = I18n.getString("termora.new-host.ssh.customized-description-global"),
+            basePolicyProvider = { SshAlgorithms.basePolicy(it, globalExtras) },
+            resetTooltip = I18n.getString("termora.new-host.ssh.restore-upper-defaults"),
+        )
 
         init {
-            versionComboBox.addItem(SshVersion.Auto)
-            versionComboBox.addItem(SshVersion.V1)
-            versionComboBox.addItem(SshVersion.V2)
-            versionComboBox.renderer = object : DefaultListCellRenderer() {
-                override fun getListCellRendererComponent(
-                    list: JList<*>?,
-                    value: Any?,
-                    index: Int,
-                    isSelected: Boolean,
-                    cellHasFocus: Boolean,
-                ): Component {
-                    val key = when (value) {
-                        SshVersion.V1 -> "termora.new-host.ssh.version-v1"
-                        SshVersion.V2 -> "termora.new-host.ssh.version-v2"
-                        else -> "termora.new-host.ssh.version-auto"
-                    }
-                    return super.getListCellRendererComponent(
-                        list,
-                        I18n.getString(key),
-                        index,
-                        isSelected,
-                        cellHasFocus,
-                    )
-                }
-            }
-
-            customizedCheckBox.toolTipText = I18n.getString("termora.new-host.ssh.customized-description")
-            customizedCheckBox.addActionListener { onCustomizedToggled() }
-
-            val versionPanel = FormBuilder.create()
-                .layout(FormLayout("left:pref, $FORM_MARGIN, default:grow", "pref, $FORM_MARGIN, pref"))
-                .add("${I18n.getString("termora.new-host.ssh.version")}:").xy(1, 1)
-                .add(versionComboBox).xy(3, 1)
-                .add(customizedCheckBox).xyw(1, 3, 3)
-                .build()
-
-            for (category in SshAlgorithmCategory.entries) {
-                tabs.addTab(categoryTitle(category), algorithmLists.getValue(category))
-            }
-
-            border = BorderFactory.createEmptyBorder(8, 0, 0, 0)
-            add(versionPanel, BorderLayout.NORTH)
-            add(tabs, BorderLayout.CENTER)
-            updateCustomizedState()
+            add(editor, BorderLayout.CENTER)
+            editor.load(emptyMap(), globalExtras)
         }
 
         fun getExtras(): Map<String, String> {
-            val extras = mutableMapOf(
-                SshAlgorithms.VERSION_KEY to (versionComboBox.selectedItem as SshVersion).name,
-                SshAlgorithms.CUSTOMIZED_KEY to customizedCheckBox.isSelected.toString(),
-            )
-            val policiesToSave = if (customizedCheckBox.isSelected) {
-                SshAlgorithms.filterCustomPolicies(algorithmLists.mapValues { (_, panel) -> panel.getPolicy() })
-            } else {
-                savedCustomPolicies
-            }
-            for ((category, policy) in policiesToSave) {
-                extras[category.policyKey] = SshAlgorithms.encodePolicy(policy)
-            }
-            return extras
+            return editor.getExtras(globalExtras)
         }
 
         fun setHost(host: Host) {
-            versionComboBox.selectedItem = SshAlgorithms.version(host.options.extras)
-            savedCustomPolicies = SshAlgorithms.savedCustomPolicies(host.options.extras)
-            for ((category, panel) in algorithmLists) {
-                panel.setPolicy(SshAlgorithms.policy(category, host.options.extras))
-            }
-            customizedCheckBox.isSelected = SshAlgorithms.isCustomized(host.options.extras)
-            updateCustomizedState()
+            globalExtras = DatabaseManager.getInstanceOrNull()?.ssh?.algorithmExtras().orEmpty()
+            editor.load(host.options.extras, globalExtras)
         }
 
         fun validateConfiguration(): Boolean {
-            versionComboBox.putClientProperty(FlatClientProperties.OUTLINE, null)
-            if (versionComboBox.selectedItem == SshVersion.V1) {
-                selectOptionJComponent(versionComboBox)
-                versionComboBox.putClientProperty(FlatClientProperties.OUTLINE, FlatClientProperties.OUTLINE_ERROR)
-                versionComboBox.requestFocusInWindow()
-                JOptionPane.showMessageDialog(
-                    owner,
-                    I18n.getString("termora.new-host.ssh.version-v1-unsupported"),
-                    I18n.getString("termora.new-host.ssh"),
-                    JOptionPane.WARNING_MESSAGE,
-                )
-                return false
-            }
-
-            if (!customizedCheckBox.isSelected) return true
-            for ((category, panel) in algorithmLists) {
-                if (SshAlgorithms.hasAvailableEnabledAlgorithms(category, panel.getPolicy())) continue
-                selectOptionJComponent(panel)
-                tabs.selectedComponent = panel
-                JOptionPane.showMessageDialog(
-                    owner,
-                    I18n.getString("termora.new-host.ssh.no-enabled-algorithms", categoryTitle(category)),
-                    I18n.getString("termora.new-host.ssh"),
-                    JOptionPane.WARNING_MESSAGE,
-                )
-                return false
-            }
-            return true
-        }
-
-        private fun onCustomizedToggled() {
-            if (customizedCheckBox.isSelected) {
-                for ((category, panel) in algorithmLists) {
-                    panel.setPolicy(savedCustomPolicies[category] ?: SshAlgorithms.catalog(category).defaultPolicy())
-                }
-            } else {
-                savedCustomPolicies = SshAlgorithms.filterCustomPolicies(
-                    algorithmLists.mapValues { (_, panel) -> panel.getPolicy() }
-                )
-                for ((category, panel) in algorithmLists) {
-                    panel.setPolicy(SshAlgorithms.catalog(category).defaultPolicy())
-                }
-            }
-            updateCustomizedState()
-        }
-
-        private fun updateCustomizedState() {
-            algorithmLists.values.forEach { it.setCustomizationEnabled(customizedCheckBox.isSelected) }
-        }
-
-        private fun categoryTitle(category: SshAlgorithmCategory): String {
-            val key = when (category) {
-                SshAlgorithmCategory.KeyExchange -> "termora.new-host.ssh.key-exchange"
-                SshAlgorithmCategory.HostKey -> "termora.new-host.ssh.host-key"
-                SshAlgorithmCategory.Cipher -> "termora.new-host.ssh.cipher"
-                SshAlgorithmCategory.Mac -> "termora.new-host.ssh.mac"
-                SshAlgorithmCategory.Compression -> "termora.new-host.ssh.compression"
-            }
-            return I18n.getString(key)
+            return editor.validateConfiguration(owner, ::selectOptionJComponent)
         }
 
         override fun getIcon(isSelected: Boolean): Icon = Icons.locked
@@ -451,148 +335,6 @@ internal class SSHHostOptionsPane(private val accountOwner: AccountOwner) : Opti
         override fun getTitle(): String = I18n.getString("termora.new-host.ssh")
 
         override fun getJComponent(): JComponent = this
-    }
-
-    private sealed interface AlgorithmListEntry {
-        data class Algorithm(val name: String) : AlgorithmListEntry
-        data object WarnMarker : AlgorithmListEntry
-        data object DisabledMarker : AlgorithmListEntry
-    }
-
-    private class AlgorithmOrderPanel(private val catalog: SshAlgorithmCatalog) : JPanel(BorderLayout()) {
-        private val model = DefaultListModel<AlgorithmListEntry>()
-        private val list = JList(model)
-        private val upButton = JButton(Icons.up)
-        private val downButton = JButton(Icons.down)
-        private val resetButton = JButton(Icons.revert)
-        private var customizationEnabled = false
-
-        init {
-            list.selectionMode = ListSelectionModel.SINGLE_SELECTION
-            list.fixedCellHeight = UIManager.getInt("List.rowHeight").takeIf { it > 0 }
-                ?: UIManager.getInt("Tree.rowHeight")
-            list.cellRenderer = object : DefaultListCellRenderer() {
-                override fun getListCellRendererComponent(
-                    list: JList<*>?,
-                    value: Any?,
-                    index: Int,
-                    isSelected: Boolean,
-                    cellHasFocus: Boolean,
-                ): Component {
-                    val text = when (value) {
-                        AlgorithmListEntry.WarnMarker -> "== warn below =="
-                        AlgorithmListEntry.DisabledMarker -> "== disabled below =="
-
-                        is AlgorithmListEntry.Algorithm -> algorithmText(value)
-                        else -> StringUtils.EMPTY
-                    }
-                    val component = super.getListCellRendererComponent(
-                        list,
-                        text,
-                        index,
-                        isSelected,
-                        cellHasFocus,
-                    )
-                    if (value is AlgorithmListEntry.Algorithm && value.name !in catalog.available && !isSelected) {
-                        foreground = UIManager.getColor("Label.disabledForeground")
-                    }
-                    if ((value === AlgorithmListEntry.WarnMarker || value === AlgorithmListEntry.DisabledMarker)
-                        && !isSelected
-                    ) {
-                        font = font.deriveFont(Font.BOLD)
-                    }
-                    return component
-                }
-            }
-            setPolicy(catalog.defaultPolicy())
-
-            upButton.toolTipText = I18n.getString("termora.new-host.ssh.move-up")
-            downButton.toolTipText = I18n.getString("termora.new-host.ssh.move-down")
-            resetButton.toolTipText = I18n.getString("termora.new-host.ssh.restore-defaults")
-            upButton.isFocusable = false
-            downButton.isFocusable = false
-            resetButton.isFocusable = false
-
-            list.addListSelectionListener { updateButtons() }
-            upButton.addActionListener { moveSelected(-1) }
-            downButton.addActionListener { moveSelected(1) }
-            resetButton.addActionListener { setPolicy(catalog.defaultPolicy()) }
-
-            val toolbar = JToolBar(JToolBar.VERTICAL)
-            toolbar.isFloatable = false
-            toolbar.add(upButton)
-            toolbar.add(downButton)
-            toolbar.addSeparator()
-            toolbar.add(resetButton)
-
-            border = BorderFactory.createEmptyBorder(8, 0, 0, 0)
-            add(JScrollPane(list), BorderLayout.CENTER)
-            add(toolbar, BorderLayout.EAST)
-        }
-
-        fun getPolicy(): SshAlgorithmPolicy {
-            val entries = (0 until model.size()).map(model::getElementAt)
-            val warnIndex = entries.indexOf(AlgorithmListEntry.WarnMarker)
-            val disabledIndex = entries.indexOf(AlgorithmListEntry.DisabledMarker)
-            return SshAlgorithmPolicy(
-                normal = entries.subList(0, warnIndex).filterIsInstance<AlgorithmListEntry.Algorithm>().map { it.name },
-                warn = entries.subList(warnIndex + 1, disabledIndex)
-                    .filterIsInstance<AlgorithmListEntry.Algorithm>().map { it.name },
-                disabled = entries.subList(disabledIndex + 1, entries.size)
-                    .filterIsInstance<AlgorithmListEntry.Algorithm>().map { it.name },
-            ).normalized(catalog.available)
-        }
-
-        fun setPolicy(policy: SshAlgorithmPolicy) {
-            val normalized = policy.normalized(catalog.available)
-            model.removeAllElements()
-            normalized.normal.map(AlgorithmListEntry::Algorithm).forEach(model::addElement)
-            model.addElement(AlgorithmListEntry.WarnMarker)
-            normalized.warn.map(AlgorithmListEntry::Algorithm).forEach(model::addElement)
-            model.addElement(AlgorithmListEntry.DisabledMarker)
-            normalized.disabled.map(AlgorithmListEntry::Algorithm).forEach(model::addElement)
-            list.clearSelection()
-            updateButtons()
-        }
-
-        fun setCustomizationEnabled(enabled: Boolean) {
-            customizationEnabled = enabled
-            list.isEnabled = enabled
-            resetButton.isEnabled = enabled
-            updateButtons()
-        }
-
-        private fun algorithmText(value: AlgorithmListEntry.Algorithm): String {
-            if (value.name !in catalog.available) {
-                return "${value.name} (${I18n.getString("termora.new-host.ssh.unavailable")})"
-            }
-            return value.name
-        }
-
-        private fun moveSelected(offset: Int) {
-            val source = list.selectedIndex
-            val target = source + offset
-            if (!canMove(source, target)) {
-                return
-            }
-            val value = model.remove(source)
-            model.add(target, value)
-            list.selectedIndex = target
-            list.ensureIndexIsVisible(target)
-        }
-
-        private fun canMove(source: Int, target: Int): Boolean {
-            if (!customizationEnabled || source < 0 || target !in 0 until model.size()) return false
-            val sourceValue = model.getElementAt(source)
-            val targetValue = model.getElementAt(target)
-            return !(sourceValue === AlgorithmListEntry.WarnMarker && targetValue === AlgorithmListEntry.DisabledMarker)
-                    && !(sourceValue === AlgorithmListEntry.DisabledMarker && targetValue === AlgorithmListEntry.WarnMarker)
-        }
-
-        private fun updateButtons() {
-            upButton.isEnabled = canMove(list.selectedIndex, list.selectedIndex - 1)
-            downButton.isEnabled = canMove(list.selectedIndex, list.selectedIndex + 1)
-        }
     }
 
     protected inner class GeneralOption : JPanel(BorderLayout()), Option {
@@ -609,10 +351,59 @@ internal class SSHHostOptionsPane(private val accountOwner: AccountOwner) : Opti
         val authenticationTypeComboBox = FlatComboBox<AuthenticationType>()
 
         private var hostFocused = false
+        private var originalSshAgentValue: String? = null
+        private var sshAgentModified = false
+        private var loadingSshAgent = false
 
         init {
             initView()
             initEvents()
+        }
+
+        private fun sshAgentDefaultLabel(): String {
+            val defaultSetting = DatabaseManager.getInstanceOrNull()?.ssh?.defaultSshAgent
+            val specialMacSocket = if (SystemInfo.isMacOS) {
+                FileUtils.getFile(Application.getBaseDataDir(), "config", "ssh-agent.sock")
+                    .takeIf { it.exists() }
+                    ?.absolutePath
+            } else {
+                null
+            }
+            val effective = SshAgentConfiguration.effectiveDefaultDisplay(
+                defaultSettingValue = defaultSetting,
+                isWindows = SystemInfo.isWindows,
+                isMacOS = SystemInfo.isMacOS,
+                specialMacSocket = specialMacSocket,
+            )
+            return if (effective != null) {
+                I18n.getString("termora.new-host.ssh.agent-default-with-value", effective)
+            } else {
+                I18n.getString("termora.new-host.ssh.agent-default-system")
+            }
+        }
+
+        fun setSshAgentPersistedValue(value: String) {
+            loadingSshAgent = true
+            try {
+                originalSshAgentValue = value
+                sshAgentModified = false
+                val normalized = SshAgentConfiguration.normalizeExplicit(value, SystemInfo.isWindows)
+                sshAgentComboBox.selectedItem = normalized.orEmpty()
+            } finally {
+                loadingSshAgent = false
+            }
+        }
+
+        fun getSshAgentPersistedValue(): String {
+            val raw = (sshAgentComboBox.editor.editorComponent as? JTextComponent)?.text
+                ?: sshAgentComboBox.editor.item?.toString()
+                ?: sshAgentComboBox.selectedItem?.toString()
+            return SshAgentConfiguration.persistedHostValue(
+                selectedExplicitValue = raw,
+                userModified = sshAgentModified,
+                originalPersistedValue = originalSshAgentValue,
+                isWindows = SystemInfo.isWindows,
+            )
         }
 
         private fun initView() {
@@ -621,9 +412,8 @@ internal class SSHHostOptionsPane(private val accountOwner: AccountOwner) : Opti
             publicKeyComboBox.isEditable = false
             chooseKeyBtn.isFocusable = false
 
-            // 只有 Windows 允许修改
-            sshAgentComboBox.isEditable = SystemInfo.isWindows
-            sshAgentComboBox.isEnabled = SystemInfo.isWindows
+            sshAgentComboBox.isEditable = true
+            sshAgentComboBox.isEnabled = true
 
 
             publicKeyComboBox.renderer = object : DefaultListCellRenderer() {
@@ -685,14 +475,37 @@ internal class SSHHostOptionsPane(private val accountOwner: AccountOwner) : Opti
             authenticationTypeComboBox.addItem(AuthenticationType.PublicKey)
             authenticationTypeComboBox.addItem(AuthenticationType.SSHAgent)
 
+            val agentDefaultLabel = sshAgentDefaultLabel()
+            sshAgentComboBox.placeholderText = agentDefaultLabel
+            sshAgentComboBox.renderer = object : DefaultListCellRenderer() {
+                override fun getListCellRendererComponent(
+                    list: JList<*>?,
+                    value: Any?,
+                    index: Int,
+                    isSelected: Boolean,
+                    cellHasFocus: Boolean,
+                ): Component {
+                    val text = if (value == null || (value is String && value.isBlank())) {
+                        agentDefaultLabel
+                    } else {
+                        value.toString()
+                    }
+                    return super.getListCellRendererComponent(list, text, index, isSelected, cellHasFocus)
+                }
+            }
+
+            sshAgentComboBox.addItem(StringUtils.EMPTY)
             if (SystemInfo.isWindows) {
-                // 不要修改 addItem 的顺序，因为第一个是默认的
                 sshAgentComboBox.addItem(PageantConnector.DESCRIPTOR.identityAgent)
                 sshAgentComboBox.addItem(WinPipeConnector.DESCRIPTOR.identityAgent)
-                sshAgentComboBox.placeholderText = PageantConnector.DESCRIPTOR.identityAgent
             } else {
                 sshAgentComboBox.addItem(UnixDomainSocketConnector.DESCRIPTOR.identityAgent)
-                sshAgentComboBox.placeholderText = UnixDomainSocketConnector.DESCRIPTOR.identityAgent
+            }
+            loadingSshAgent = true
+            try {
+                sshAgentComboBox.selectedItem = StringUtils.EMPTY
+            } finally {
+                loadingSshAgent = false
             }
 
             authenticationTypeComboBox.selectedItem = AuthenticationType.Password
@@ -700,6 +513,27 @@ internal class SSHHostOptionsPane(private val accountOwner: AccountOwner) : Opti
         }
 
         private fun initEvents() {
+
+            sshAgentComboBox.addItemListener {
+                if (it.stateChange == ItemEvent.SELECTED && !loadingSshAgent) {
+                    sshAgentModified = true
+                }
+            }
+            sshAgentComboBox.addActionListener {
+                if (!loadingSshAgent) {
+                    sshAgentModified = true
+                }
+            }
+            val agentEditor = sshAgentComboBox.editor.editorComponent
+            if (agentEditor is JTextComponent) {
+                agentEditor.document.addDocumentListener(object : DocumentAdaptor() {
+                    override fun changedUpdate(e: DocumentEvent) {
+                        if (!loadingSshAgent) {
+                            sshAgentModified = true
+                        }
+                    }
+                })
+            }
 
             authenticationTypeComboBox.addItemListener {
                 if (it.stateChange == ItemEvent.SELECTED) {

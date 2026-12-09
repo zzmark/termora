@@ -1,6 +1,7 @@
 package app.termora.plugin.internal.ssh
 
 import app.termora.*
+import app.termora.database.DatabaseManager
 import app.termora.keyboardinteractive.TerminalUserInteraction
 import app.termora.keymgr.OhKeyPairKeyPairProvider
 import app.termora.terminal.TerminalSize
@@ -222,6 +223,7 @@ object SshClients {
     private val KEX_CLIENT_PROPOSAL_REPORTER =
         AttributeRepository.AttributeKey<(Map<KexProposalOption, String>) -> Unit>()
     private const val ALGORITHM_EXTRAS = "SshAlgorithmExtras"
+    private const val GLOBAL_ALGORITHM_EXTRAS = "SshGlobalAlgorithmExtras"
 
     private val hostManager get() = HostManager.Companion.getInstance()
     private val log by lazy { LoggerFactory.getLogger(SshClients::class.java) }
@@ -485,6 +487,7 @@ object SshClients {
                 isWindows = SystemInfo.isWindows,
                 isMacOS = SystemInfo.isMacOS,
                 specialMacSocket = specialMacSocket,
+                defaultSettingValue = DatabaseManager.getInstanceOrNull()?.ssh?.defaultSshAgent,
             )?.let { entry.setProperty(SshConstants.IDENTITY_AGENT, it) }
         }
 
@@ -567,7 +570,13 @@ object SshClients {
 
         @Suppress("UNCHECKED_CAST")
         val algorithmExtras = client.properties[ALGORITHM_EXTRAS] as? Map<String, String> ?: host.options.extras
-        val warnings = SshAlgorithms.negotiatedWarnings(algorithmExtras, session.kexNegotiationResult)
+        @Suppress("UNCHECKED_CAST")
+        val globalAlgorithmExtras = client.properties[GLOBAL_ALGORITHM_EXTRAS] as? Map<String, String> ?: emptyMap()
+        val warnings = SshAlgorithms.negotiatedWarnings(
+            algorithmExtras,
+            session.kexNegotiationResult,
+            globalAlgorithmExtras,
+        )
         if (warnings.isNotEmpty()) {
             progressListener.onProgress(ConnectionProgress(ConnectionStage.AlgorithmWarning, host, session, hop = hop))
             val owner = client.properties["owner"] as Window?
@@ -799,7 +808,11 @@ object SshClients {
 
     fun openClient(host: Host, owner: Window, enableForwarding: Boolean = false): SshClient {
         val h = hostManager.getHost(host.id) ?: host
-        val client = openClient(h, enableForwarding)
+        val client = openClient(
+            h,
+            enableForwarding,
+            DatabaseManager.getInstanceOrNull()?.ssh?.algorithmExtras().orEmpty(),
+        )
         client.userInteraction = TerminalUserInteraction(owner)
         client.serverKeyVerifier = DialogServerKeyVerifier(owner)
         client.properties["owner"] = owner
@@ -809,7 +822,11 @@ object SshClients {
     /**
      * 打开一个客户端
      */
-    fun openClient(host: Host, enableForwarding: Boolean = false): SshClient {
+    fun openClient(
+        host: Host,
+        enableForwarding: Boolean = false,
+        globalExtras: Map<String, String> = DatabaseManager.getInstanceOrNull()?.ssh?.algorithmExtras().orEmpty(),
+    ): SshClient {
         if (SshAlgorithms.version(host.options.extras) == SshVersion.V1) {
             throw SshException(I18n.getString("termora.new-host.ssh.version-v1-unsupported"))
         }
@@ -818,20 +835,20 @@ object SshClients {
         builder.globalRequestHandlers(listOf(KeepAliveHandler.INSTANCE))
             .factory { MyJGitSshClient() }
 
-        if (SshAlgorithms.isCustomized(host.options.extras)) {
+        if (SshAlgorithms.isEffectivelyCustomized(host.options.extras, globalExtras)) {
             for (category in SshAlgorithmCategory.entries) {
-                val policy = SshAlgorithms.policy(category, host.options.extras)
+                val policy = SshAlgorithms.policy(category, host.options.extras, globalExtras)
                 if (!SshAlgorithms.hasAvailableEnabledAlgorithms(category, policy)) {
                     throw SshException(
                         I18n.getString("termora.new-host.ssh.no-enabled-algorithms", category.name)
                     )
                 }
             }
-            builder.keyExchangeFactories(SshAlgorithms.keyExchangeFactories(host.options.extras))
-            builder.signatureFactories(SshAlgorithms.hostKeyFactories(host.options.extras))
-            builder.cipherFactories(SshAlgorithms.cipherFactories(host.options.extras))
-            builder.macFactories(SshAlgorithms.macFactories(host.options.extras))
-            builder.compressionFactories(SshAlgorithms.compressionFactories(host.options.extras))
+            builder.keyExchangeFactories(SshAlgorithms.keyExchangeFactories(host.options.extras, globalExtras))
+            builder.signatureFactories(SshAlgorithms.hostKeyFactories(host.options.extras, globalExtras))
+            builder.cipherFactories(SshAlgorithms.cipherFactories(host.options.extras, globalExtras))
+            builder.macFactories(SshAlgorithms.macFactories(host.options.extras, globalExtras))
+            builder.compressionFactories(SshAlgorithms.compressionFactories(host.options.extras, globalExtras))
         }
 
         if (!enableForwarding && host.tunnelings.isEmpty() && host.options.jumpHosts.isEmpty()) {
@@ -849,6 +866,7 @@ object SshClients {
 
         val sshClient = builder.build() as JGitSshClient
         sshClient.properties[ALGORITHM_EXTRAS] = host.options.extras
+        sshClient.properties[GLOBAL_ALGORITHM_EXTRAS] = globalExtras
         // https://github.com/TermoraDev/termora/issues/180
         // JGit 会尝试读取本地的私钥或缓存的私钥
         sshClient.keyIdentityProvider = KeyIdentityProvider { mutableListOf() }
@@ -885,7 +903,7 @@ object SshClients {
         val timeout = Duration.ofSeconds(host.options.extras["timeout"]?.toLongOrNull() ?: 60)
 
         CoreModuleProperties.HEARTBEAT_INTERVAL.set(sshClient, Duration.ofSeconds(heartbeatInterval.toLong()))
-        if (SshAlgorithms.allowsDhGroup1(host.options.extras)) {
+        if (SshAlgorithms.allowsDhGroup1(host.options.extras, globalExtras)) {
             CoreModuleProperties.ALLOW_DHG1_KEX_FALLBACK.set(sshClient, true)
         }
         CoreModuleProperties.IO_CONNECT_TIMEOUT.set(sshClient, timeout)

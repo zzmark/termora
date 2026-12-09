@@ -4,15 +4,64 @@ import org.eclipse.jgit.internal.transport.sshd.agent.connector.PageantConnector
 import org.eclipse.jgit.internal.transport.sshd.agent.connector.UnixDomainSocketConnector
 
 /**
- * Resolves the local SSH agent without allowing platform-specific endpoints to
- * become portable Host configuration.
+ * Resolves the local SSH agent across Host > Settings-SSH > platform defaults,
+ * keeping platform-incompatible endpoints non-destructive on Host edits.
  */
 internal object SshAgentConfiguration {
 
+    fun isCompatible(value: String?, isWindows: Boolean): Boolean {
+        val trimmed = value?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            return true
+        }
+        if (isWindows) {
+            return isWindowsEndpoint(trimmed)
+        }
+        return trimmed == UnixDomainSocketConnector.DESCRIPTOR.identityAgent ||
+            (!isWindowsEndpoint(trimmed) && trimmed.startsWith("/"))
+    }
+
+    fun normalizeExplicit(value: String?, isWindows: Boolean): String? {
+        val trimmed = value?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            return null
+        }
+        if (isWindows) {
+            return trimmed.takeIf(::isWindowsEndpoint)
+        }
+        if (trimmed == UnixDomainSocketConnector.DESCRIPTOR.identityAgent) {
+            return null
+        }
+        return trimmed.takeIf { !isWindowsEndpoint(it) && it.startsWith("/") }
+    }
+
     fun persistedValue(value: String?, isWindows: Boolean): String {
-        // Agent endpoints are local process details. Keep the Windows value for
-        // the local UI, but macOS must never persist SSH_AUTH_SOCK.
-        return if (isWindows) value.orEmpty() else String()
+        return normalizeExplicit(value, isWindows).orEmpty()
+    }
+
+    fun persistedHostValue(
+        selectedExplicitValue: String?,
+        userModified: Boolean,
+        originalPersistedValue: String?,
+        isWindows: Boolean,
+    ): String {
+        if (!userModified && !originalPersistedValue.isNullOrBlank() && !isCompatible(originalPersistedValue, isWindows)) {
+            return originalPersistedValue
+        }
+        return normalizeExplicit(selectedExplicitValue, isWindows).orEmpty()
+    }
+
+    fun effectiveDefaultDisplay(
+        defaultSettingValue: String?,
+        isWindows: Boolean,
+        isMacOS: Boolean,
+        specialMacSocket: String? = null,
+    ): String? {
+        normalizeExplicit(defaultSettingValue, isWindows)?.let { return it }
+        if (isMacOS && !specialMacSocket.isNullOrBlank()) {
+            return specialMacSocket
+        }
+        return null
     }
 
     fun resolve(
@@ -20,29 +69,15 @@ internal object SshAgentConfiguration {
         isWindows: Boolean,
         isMacOS: Boolean,
         specialMacSocket: String? = null,
+        defaultSettingValue: String? = null,
     ): String? {
+        normalizeExplicit(persistedValue, isWindows)?.let { return it }
+        normalizeExplicit(defaultSettingValue, isWindows)?.let { return it }
         if (isMacOS && !specialMacSocket.isNullOrBlank()) {
             return specialMacSocket
         }
-
-        val value = persistedValue?.trim().orEmpty()
-        if (value.isBlank() || value == UnixDomainSocketConnector.DESCRIPTOR.identityAgent) {
-            // No IdentityAgent property means JGit uses the platform default.
-            return null
-        }
-
-        if (isWindows) {
-            return if (isWindowsEndpoint(value)) value else null
-        }
-
-        return when {
-            // Legacy Windows data (including forward-slash pipe syntax like //./pipe/...)
-            // must not be treated as a Unix socket path.
-            isWindowsEndpoint(value) -> null
-            // Preserve a legacy custom Unix socket, if one was explicitly saved.
-            value.startsWith("/") -> value
-            else -> null
-        }
+        // No IdentityAgent property means JGit uses the platform default.
+        return null
     }
 
     private fun isWindowsEndpoint(value: String): Boolean {

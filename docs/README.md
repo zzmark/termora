@@ -11,7 +11,7 @@
 | --- | --- |
 | [主密码与 SSH-Agent 解锁](features/master-password.md) | 本地数据库 `aes-secret` 保护、主密码与 `ssh-agent` 签名派生解锁及线程安全时序 |
 | [RDP 主机设置与客户端](features/rdp.md) | Windows `mstscax`/`mstsc.exe` 与 macOS 内置 FreeRDP 客户端、显示设置、连接浮窗、全屏、代理及跳板机 |
-| [SSH 算法策略与连接诊断](features/ssh-algorithms.md) | SSH 版本与三段算法优先级策略、弱算法认证前警告、连接阶段事件与 Debug 握手诊断 |
+| [SSH 算法策略与连接诊断](features/ssh-algorithms.md) | 「设置 → SSH」全局默认与 SSH Agent 跨平台回退、SSH 版本与三段算法优先级策略、弱算法认证前警告、连接阶段事件与 Debug 握手诊断 |
 | [SSH 终端系统状态栏](features/ssh-system-status.md) | 底部紧凑状态栏、CPU/内存/网络/用户/存储采样、右键操作与开关控制 |
 | [终端录制与回放](features/terminal-recording.md) | Asciinema 录制与键盘事件选项、日志浏览器回放（v2/v3）及后台 zstd 压缩与恢复 |
 | [自定义终端主题](features/custom-themes.md) | 主题管理、24 项颜色编辑、内置明暗基底与热重载机制 |

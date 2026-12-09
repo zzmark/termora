@@ -12,11 +12,14 @@ import app.termora.keymap.KeymapManager
 import app.termora.keymgr.KeyManager
 import app.termora.macro.MacroManager
 import app.termora.plugin.internal.extension.DynamicExtensionHandler
+import app.termora.plugin.internal.ssh.SshAlgorithmCategory
+import app.termora.plugin.internal.ssh.SshAlgorithms
 import app.termora.snippet.SnippetManager
 import app.termora.terminal.CursorStyle
 import app.termora.terminal.CustomTheme
 import app.termora.terminal.DatabaseColorTheme
 import app.termora.terminal.TerminalColor
+import com.formdev.flatlaf.util.SystemInfo
 import org.apache.commons.io.FileUtils
 import org.apache.commons.lang3.StringUtils
 import org.jetbrains.exposed.v1.core.and
@@ -41,6 +44,10 @@ class DatabaseManager private constructor() : Disposable {
             return ApplicationScope.forApplicationScope()
                 .getOrCreate(DatabaseManager::class) { DatabaseManager() }
         }
+
+        internal fun getInstanceOrNull(): DatabaseManager? {
+            return runCatching { ApplicationScope.forApplicationScope().get(DatabaseManager::class) }.getOrNull()
+        }
     }
 
     val database: Database
@@ -51,6 +58,7 @@ class DatabaseManager private constructor() : Disposable {
     val appearance by lazy { Appearance(this) }
     val theme by lazy { Theme(this) }
     val sftp by lazy { SFTP(this) }
+    val ssh by lazy { SSH(this) }
 
 
     private val map = Collections.synchronizedMap<String, String?>(mutableMapOf())
@@ -897,6 +905,45 @@ class DatabaseManager private constructor() : Disposable {
          */
         var preserveModificationTime by BooleanPropertyDelegate(false)
 
+    }
+
+    /**
+     * SSH 全局默认配置
+     */
+    class SSH(databaseManager: DatabaseManager) : IProperties(databaseManager, "Setting.SSH") {
+        private val agentKey: String
+            get() = when {
+                SystemInfo.isWindows -> "defaultSshAgent.windows"
+                SystemInfo.isMacOS -> "defaultSshAgent.macos"
+                else -> "defaultSshAgent.linux"
+            }
+
+        var defaultSshAgent: String
+            get() = getString(agentKey).orEmpty()
+            set(value) = putString(agentKey, value.trim())
+
+        var algorithmsCustomized by BooleanPropertyDelegate(false)
+
+        internal fun algorithmPolicyJson(category: SshAlgorithmCategory): String? {
+            return getString(category.policyKey)?.takeIf { it.isNotBlank() }
+        }
+
+        internal fun setAlgorithmPolicyJson(category: SshAlgorithmCategory, encoded: String) {
+            putString(category.policyKey, encoded)
+        }
+
+        internal fun algorithmExtras(): Map<String, String> {
+            val extras = mutableMapOf(
+                SshAlgorithms.CUSTOMIZED_KEY to algorithmsCustomized.toString(),
+            )
+            for (category in SshAlgorithmCategory.entries) {
+                val encoded = algorithmPolicyJson(category)
+                if (!encoded.isNullOrBlank()) {
+                    extras[category.policyKey] = encoded
+                }
+            }
+            return extras
+        }
     }
 
 }

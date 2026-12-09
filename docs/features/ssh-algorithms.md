@@ -5,13 +5,17 @@
 ## 入口与配置
 
 - **统一 Debug 开关**：「设置 → 常规 → Debug」（底层键 `database.terminal.debug`），同步控制 SSH 连接详细握手日志与已打开终端的 `TerminalPanel.Debug` 输出。
+- **全局 SSH 默认设置**（「设置 → SSH」，`SshSettingsOption` → `DatabaseManager.ssh`）：
+  - **默认 SSH Agent**：按当前系统平台分别保存（`defaultSshAgent.windows` / `defaultSshAgent.macos` / `defaultSshAgent.linux`），不跨平台覆盖；全平台均支持选择系统默认或输入自定义端点（Windows 为 Pageant / Named Pipe，macOS/Linux 为 `SSH_AUTH_SOCK` 或 `/...` Unix Socket）。仅作用于 `AuthenticationType.SSHAgent` 认证，不改变 `ForwardAgent` 与主密码解锁。
+  - **全局默认 SSH 算法**（`algorithmsCustomized` + 五类 `policyKey`）：与主机设置复用同一套 `SshAlgorithmsEditorPanel` 与自定义开关，即时保存且阻止将最后一可用算法移入 `disabled`；关闭时跟随当前 Apache MINA SSHD 默认策略。
 - **主机 SSH 设置**（`SSHHostOptionsPane`）：
 
 | 配置项 | 可选内容与说明 |
 | --- | --- |
 | SSH 版本 | `Auto`（自动）、`V1`（强制 SSH-1）、`V2`（强制 SSH-2）。Apache MINA SSHD 仅支持 SSH-2，保存校验与客户端创建会拒绝 `V1` |
+| SSH Agent 端点 | 首位固定为「默认值（当前上级生效值）」，解析优先级 `主机显式配置 > 设置-SSH 默认值 > macOS config/ssh-agent.sock > 系统默认`；跨平台打开不兼容值时回落到默认值，仅修改其他字段保存时保留原值 |
 | 五类算法列表 | 密钥交换（KEX）、主机密钥、加密（Cipher）、MAC、压缩（Compression） |
-| 自定义开关 | 每个主机单一总开关；关闭时完全委托当前 MINA 默认策略并展示实时默认列表，且**保留**真实修改过的自定义策略 |
+| 自定义开关 | 三层优先级 `SSH 连接 > 设置-SSH > MINA 默认`；关闭时灰显实时展示上级生效策略并保留本机自定义，开启时支持一键恢复为上级默认策略 |
 
 ## 三段算法策略与弱算法确认
 
@@ -64,11 +68,11 @@ SSH 终端右上角浮动工具栏在「系统信息」旁提供「连接信息�
 
 | 文件 | 职责 |
 | --- | --- |
-| `SettingsOptionsPane.kt` / `SSHHostOptionsPane.kt` | 常规页统一 Debug 开关、SSH 版本与三段策略编辑器、未自定义实时默认展示与真实自定义过滤保存 |
-| `SshAlgorithms.kt` / `SshAlgorithmWarningDialog.kt` | MINA 目录、推荐策略、旧配置迁移、规范化与弱算法确认框 |
+| `SettingsOptionsPane.kt` / `SshSettingsOption.kt` / `SSHHostOptionsPane.kt` | 常规页统一 Debug 开关、「设置 → SSH」全局 SSH Agent 与默认算法、主机 SSH 编辑器与 `SshAlgorithmsEditorPanel` 复用 |
+| `SshAlgorithms.kt` / `SshAgentConfiguration.kt` / `SshAlgorithmWarningDialog.kt` | MINA 目录、三层算法/Agent 解析与回退、旧配置迁移、规范化与弱算法确认框 |
 | `SshClients.kt` / `SSHTerminalTab.kt` | 算法工厂注入、握手事件监听、失败根因捕获与阶段输出 |
 
 ```powershell
-.\gradlew.bat :test --tests app.termora.plugin.internal.ssh.SshAlgorithmsTest --tests app.termora.plugin.internal.ssh.SshConnectionStatusTest --tests app.termora.I18nTest
+.\gradlew.bat :test --tests app.termora.plugin.internal.ssh.SshAlgorithmsTest --tests app.termora.plugin.internal.ssh.SshAgentConfigurationTest --tests app.termora.plugin.internal.ssh.SshConnectionStatusTest --tests app.termora.I18nTest
 .\gradlew.bat :test --tests app.termora.SFTPTest
 ```

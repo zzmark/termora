@@ -109,12 +109,35 @@ internal object SshAlgorithms {
         return savedOrders.any { (category, saved) -> saved != legacyEffectiveOrder(category) }
     }
 
+    fun isEffectivelyCustomized(
+        extras: Map<String, String>,
+        globalExtras: Map<String, String> = emptyMap(),
+    ): Boolean {
+        return isCustomized(extras) || isCustomized(globalExtras)
+    }
+
     fun catalog(category: SshAlgorithmCategory): SshAlgorithmCatalog = catalogs.getValue(category)
 
-    fun policy(category: SshAlgorithmCategory, extras: Map<String, String>): SshAlgorithmPolicy {
+    fun basePolicy(
+        category: SshAlgorithmCategory,
+        globalExtras: Map<String, String> = emptyMap(),
+    ): SshAlgorithmPolicy {
+        return if (isCustomized(globalExtras)) {
+            policy(category, globalExtras)
+        } else {
+            catalog(category).defaultPolicy()
+        }
+    }
+
+    fun policy(
+        category: SshAlgorithmCategory,
+        extras: Map<String, String>,
+        globalExtras: Map<String, String> = emptyMap(),
+    ): SshAlgorithmPolicy {
         val catalog = catalog(category)
+        val fallback = basePolicy(category, globalExtras)
         if (!isCustomized(extras)) {
-            return catalog.defaultPolicy()
+            return fallback
         }
 
         decodePolicy(extras[category.policyKey])?.let { decoded ->
@@ -129,17 +152,27 @@ internal object SshAlgorithms {
             ).normalized(catalog.available)
         }
 
-        return catalog.defaultPolicy()
+        return fallback
     }
 
-    fun savedCustomPolicies(extras: Map<String, String>): Map<SshAlgorithmCategory, SshAlgorithmPolicy> {
+    fun savedCustomPolicies(
+        extras: Map<String, String>,
+        globalExtras: Map<String, String> = emptyMap(),
+    ): Map<SshAlgorithmCategory, SshAlgorithmPolicy> {
         val policies = mutableMapOf<SshAlgorithmCategory, SshAlgorithmPolicy>()
+        val hasGlobalOverride = isCustomized(globalExtras)
         for (category in SshAlgorithmCategory.entries) {
             val catalog = catalog(category)
             val decoded = decodePolicy(extras[category.policyKey]) ?: continue
-            // Compare raw decoded entries before normalized() appends newly introduced defaults to disabled.
-            if (!isDefaultSnapshot(decoded, catalog)) {
-                policies[category] = decoded.normalized(catalog.available)
+            val normalized = decoded.normalized(catalog.available)
+            val matchesBase = if (hasGlobalOverride) {
+                normalized == basePolicy(category, globalExtras)
+            } else {
+                // Compare raw decoded entries before normalized() appends newly introduced defaults to disabled.
+                isDefaultSnapshot(decoded, catalog)
+            }
+            if (!matchesBase) {
+                policies[category] = normalized
             }
         }
         return policies
@@ -147,9 +180,16 @@ internal object SshAlgorithms {
 
     fun filterCustomPolicies(
         policies: Map<SshAlgorithmCategory, SshAlgorithmPolicy>,
+        globalExtras: Map<String, String> = emptyMap(),
     ): Map<SshAlgorithmCategory, SshAlgorithmPolicy> {
+        val hasGlobalOverride = isCustomized(globalExtras)
         return policies.filter { (category, policy) ->
-            !isDefaultSnapshot(policy, catalog(category))
+            val catalog = catalog(category)
+            if (hasGlobalOverride) {
+                policy.normalized(catalog.available) != basePolicy(category, globalExtras)
+            } else {
+                !isDefaultSnapshot(policy, catalog)
+            }
         }
     }
 
@@ -190,46 +230,62 @@ internal object SshAlgorithms {
         return policy.enabled().any { it in available }
     }
 
-    fun keyExchangeFactories(extras: Map<String, String>): List<KeyExchangeFactory> {
+    fun keyExchangeFactories(
+        extras: Map<String, String>,
+        globalExtras: Map<String, String> = emptyMap(),
+    ): List<KeyExchangeFactory> {
         return orderedFactories(
             allKeyExchangeFactories(),
-            policy(SshAlgorithmCategory.KeyExchange, extras).enabled(),
+            policy(SshAlgorithmCategory.KeyExchange, extras, globalExtras).enabled(),
         )
     }
 
-    fun hostKeyFactories(extras: Map<String, String>): List<NamedFactory<Signature>> {
+    fun hostKeyFactories(
+        extras: Map<String, String>,
+        globalExtras: Map<String, String> = emptyMap(),
+    ): List<NamedFactory<Signature>> {
         return orderedFactories(
             allHostKeyFactories(),
-            policy(SshAlgorithmCategory.HostKey, extras).enabled(),
+            policy(SshAlgorithmCategory.HostKey, extras, globalExtras).enabled(),
         )
     }
 
-    fun cipherFactories(extras: Map<String, String>): List<NamedFactory<Cipher>> {
+    fun cipherFactories(
+        extras: Map<String, String>,
+        globalExtras: Map<String, String> = emptyMap(),
+    ): List<NamedFactory<Cipher>> {
         return orderedFactories(
             allCipherFactories(),
-            policy(SshAlgorithmCategory.Cipher, extras).enabled(),
+            policy(SshAlgorithmCategory.Cipher, extras, globalExtras).enabled(),
         )
     }
 
-    fun macFactories(extras: Map<String, String>): List<NamedFactory<Mac>> {
+    fun macFactories(
+        extras: Map<String, String>,
+        globalExtras: Map<String, String> = emptyMap(),
+    ): List<NamedFactory<Mac>> {
         return orderedFactories(
             allMacFactories(),
-            policy(SshAlgorithmCategory.Mac, extras).enabled(),
+            policy(SshAlgorithmCategory.Mac, extras, globalExtras).enabled(),
         )
     }
 
-    fun compressionFactories(extras: Map<String, String>): List<NamedFactory<Compression>> {
+    fun compressionFactories(
+        extras: Map<String, String>,
+        globalExtras: Map<String, String> = emptyMap(),
+    ): List<NamedFactory<Compression>> {
         return orderedFactories(
             allCompressionFactories(),
-            policy(SshAlgorithmCategory.Compression, extras).enabled(),
+            policy(SshAlgorithmCategory.Compression, extras, globalExtras).enabled(),
         )
     }
 
     fun negotiatedWarnings(
         extras: Map<String, String>,
         negotiated: Map<KexProposalOption, String>,
+        globalExtras: Map<String, String> = emptyMap(),
     ): List<SshAlgorithmWarning> {
-        if (!isCustomized(extras)) {
+        if (!isEffectivelyCustomized(extras, globalExtras)) {
             return emptyList()
         }
 
@@ -242,19 +298,22 @@ internal object SshAlgorithms {
         )
 
         return proposals.flatMap { (category, options) ->
-            val warnings = policy(category, extras).warn.toSet()
+            val warnings = policy(category, extras, globalExtras).warn.toSet()
             options.mapNotNull { option ->
                 negotiated[option]?.takeIf { it in warnings }?.let { SshAlgorithmWarning(category, it) }
             }
         }.distinct()
     }
 
-    fun allowsDhGroup1(extras: Map<String, String>): Boolean {
-        if (!isCustomized(extras)) {
+    fun allowsDhGroup1(
+        extras: Map<String, String>,
+        globalExtras: Map<String, String> = emptyMap(),
+    ): Boolean {
+        if (!isEffectivelyCustomized(extras, globalExtras)) {
             return false
         }
         return BuiltinDHFactories.Constants.DIFFIE_HELLMAN_GROUP1_SHA1 in
-                policy(SshAlgorithmCategory.KeyExchange, extras).enabled()
+                policy(SshAlgorithmCategory.KeyExchange, extras, globalExtras).enabled()
     }
 
     private fun createCatalog(category: SshAlgorithmCategory): SshAlgorithmCatalog {

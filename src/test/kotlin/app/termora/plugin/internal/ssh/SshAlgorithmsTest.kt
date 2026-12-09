@@ -5,8 +5,12 @@ import app.termora.AuthenticationType
 import app.termora.Host
 import app.termora.Options
 import org.apache.sshd.client.ClientBuilder
+import org.apache.sshd.common.kex.BuiltinDHFactories
 import org.apache.sshd.common.kex.KexProposalOption
 import org.apache.sshd.common.util.security.SecurityUtils
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
+import java.util.Properties
 import kotlin.test.*
 
 class SshAlgorithmsTest {
@@ -203,6 +207,146 @@ class SshAlgorithmsTest {
         )
 
         assertEquals(setOf(SshAlgorithmCategory.KeyExchange), filtered.keys)
+    }
+
+    @Test
+    fun `three layer inheritance applies global settings when host is uncustomized and lets host override`() {
+        val cipherCatalog = SshAlgorithms.catalog(SshAlgorithmCategory.Cipher)
+        val firstCipher = cipherCatalog.available.last()
+        val globalCipherPolicy = SshAlgorithmPolicy(
+            normal = listOf(firstCipher),
+            warn = listOf(cipherCatalog.available.first()),
+            disabled = cipherCatalog.available.filter { it != firstCipher && it != cipherCatalog.available.first() },
+        )
+        val kexCatalog = SshAlgorithms.catalog(SshAlgorithmCategory.KeyExchange)
+        val dhGroup1 = BuiltinDHFactories.Constants.DIFFIE_HELLMAN_GROUP1_SHA1
+        val globalKexPolicy = SshAlgorithmPolicy(
+            normal = kexCatalog.minaDefaults,
+            warn = listOf(dhGroup1),
+            disabled = kexCatalog.available.filter { it !in kexCatalog.minaDefaults && it != dhGroup1 },
+        )
+        val globalExtras = mapOf(
+            SshAlgorithms.CUSTOMIZED_KEY to "true",
+            SshAlgorithmCategory.Cipher.policyKey to SshAlgorithms.encodePolicy(globalCipherPolicy),
+            SshAlgorithmCategory.KeyExchange.policyKey to SshAlgorithms.encodePolicy(globalKexPolicy),
+        )
+
+        val uncustomizedHost = host(mapOf(SshAlgorithms.CUSTOMIZED_KEY to "false"))
+        val globalClient = SshClients.openClient(uncustomizedHost, globalExtras = globalExtras)
+        try {
+            assertEquals(listOf(firstCipher, cipherCatalog.available.first()), globalClient.cipherFactories.map { it.name })
+            assertEquals(
+                listOf(SshAlgorithmWarning(SshAlgorithmCategory.Cipher, cipherCatalog.available.first())),
+                SshAlgorithms.negotiatedWarnings(
+                    uncustomizedHost.options.extras,
+                    mapOf(
+                        KexProposalOption.C2SENC to cipherCatalog.available.first(),
+                        KexProposalOption.S2CENC to cipherCatalog.available.first(),
+                    ),
+                    globalExtras,
+                ),
+            )
+            assertTrue(SshAlgorithms.allowsDhGroup1(uncustomizedHost.options.extras, globalExtras))
+        } finally {
+            globalClient.close()
+        }
+
+        val hostOverrideCipher = SshAlgorithmPolicy(
+            normal = listOf(cipherCatalog.available.first()),
+            disabled = cipherCatalog.available.drop(1),
+        )
+        val customizedHost = host(
+            mapOf(
+                SshAlgorithms.CUSTOMIZED_KEY to "true",
+                SshAlgorithmCategory.Cipher.policyKey to SshAlgorithms.encodePolicy(hostOverrideCipher),
+            )
+        )
+        val hostClient = SshClients.openClient(customizedHost, globalExtras = globalExtras)
+        try {
+            assertEquals(listOf(cipherCatalog.available.first()), hostClient.cipherFactories.map { it.name })
+            assertTrue(dhGroup1 in hostClient.keyExchangeFactories.map { it.name })
+        } finally {
+            hostClient.close()
+        }
+
+        val retainedResetToMina = SshAlgorithms.filterCustomPolicies(
+            mapOf(
+                SshAlgorithmCategory.Cipher to cipherCatalog.defaultPolicy(),
+                SshAlgorithmCategory.KeyExchange to SshAlgorithms.basePolicy(SshAlgorithmCategory.KeyExchange, globalExtras),
+            ),
+            globalExtras,
+        )
+        assertEquals(setOf(SshAlgorithmCategory.Cipher), retainedResetToMina.keys)
+    }
+
+    @Test
+    fun `algorithm order panel blocks moving the last available enabled algorithm into disabled`() {
+        val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.Compression)
+        val first = catalog.available.first()
+        val second = catalog.available.drop(1).first()
+        val panel = AlgorithmOrderPanel(catalog)
+        panel.setCustomizationEnabled(true)
+
+        panel.setPolicy(
+            SshAlgorithmPolicy(
+                warn = listOf(first),
+                disabled = catalog.available.filter { it != first },
+            )
+        )
+        val onlyAlgIndex = panel.indexOfAlgorithm(first)
+        val disabledMarkerIndex = panel.indexOfDisabledMarker()
+        assertFalse(panel.canMoveForTest(onlyAlgIndex, disabledMarkerIndex))
+        assertFalse(panel.canMoveForTest(disabledMarkerIndex, onlyAlgIndex))
+
+        panel.setPolicy(
+            SshAlgorithmPolicy(
+                normal = listOf(first),
+                warn = listOf(second),
+                disabled = catalog.available.filter { it != first && it != second },
+            )
+        )
+        val secondIndex = panel.indexOfAlgorithm(second)
+        val twoDisabledIndex = panel.indexOfDisabledMarker()
+        assertTrue(panel.canMoveForTest(secondIndex, twoDisabledIndex))
+    }
+
+    @Test
+    fun `new ssh settings i18n keys exist across all bundles`() {
+        val keys = listOf(
+            "termora.new-host.ssh.customized-description-global",
+            "termora.new-host.ssh.restore-upper-defaults",
+            "termora.new-host.ssh.agent-default-with-value",
+            "termora.new-host.ssh.agent-default-system",
+            "termora.settings.ssh.agent-default",
+            "termora.settings.ssh.agent-system-default",
+            "termora.settings.ssh.agent-description",
+            "termora.settings.ssh.algorithms-customized",
+            "termora.settings.ssh.algorithms-customized-description",
+        )
+        val bundlePaths = listOf(
+            "i18n/messages.properties",
+            "i18n/messages_zh_CN.properties",
+            "i18n/messages_zh_TW.properties",
+            "i18n/messages_de_DE.properties",
+            "i18n/messages_pt_BR.properties",
+            "i18n/messages_ru_RU.properties",
+        )
+
+        val classLoader = Thread.currentThread().contextClassLoader
+        for (path in bundlePaths) {
+            val properties = Properties()
+            val stream = assertNotNull(classLoader.getResourceAsStream(path), "Missing resource $path")
+            stream.use { input ->
+                InputStreamReader(input, StandardCharsets.UTF_8).use { reader ->
+                    properties.load(reader)
+                }
+            }
+            for (key in keys) {
+                val value = properties.getProperty(key)
+                assertNotNull(value, "Missing key $key in $path")
+                assertTrue(value.isNotBlank(), "Blank key $key in $path")
+            }
+        }
     }
 
     private fun defaultPoliciesExcept(excluded: SshAlgorithmCategory): Map<String, String> {
