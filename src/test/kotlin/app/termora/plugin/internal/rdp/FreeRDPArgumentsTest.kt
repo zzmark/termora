@@ -3,6 +3,7 @@ package app.termora.plugin.internal.rdp
 import app.termora.Authentication
 import app.termora.AuthenticationType
 import app.termora.Host
+import org.junit.jupiter.api.DisplayName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -18,8 +19,12 @@ class FreeRDPArgumentsTest {
         username = "EXAMPLE\\user",
     )
 
+    /**
+     * 验证经本地转发连接时保留原始 `/server-name:` 供 TLS 证书校验，同时关闭 UDP 多传输并禁用交互控制台回调绕过。
+     */
     @Test
-    fun `forwarding keeps the original server identity and uses only TCP`() {
+    @DisplayName("FreeRDP 参数-转发连接保留原主机身份并强制纯 TCP 传输")
+    fun testForwardingPreservesServerIdentityAndForcesTcp() {
         val arguments = arguments(address = "127.0.0.1", port = 49152, isForwarded = true)
 
         assertTrue("/v:127.0.0.1:49152" in arguments)
@@ -29,8 +34,12 @@ class FreeRDPArgumentsTest {
         assertFalse(arguments.any { it.startsWith("/cert:") || it.startsWith("/sec:") })
     }
 
+    /**
+     * 验证 IPv6 直连地址无论传入时是否带方括号都规范为单层括号 `/v:[...]:port`，而转发场景 `/server-name:` 剥离方括号。
+     */
     @Test
-    fun `IPv6 endpoints have one pair of brackets while server identity has none`() {
+    @DisplayName("FreeRDP 参数-IPv6 地址保持单层括号而服务器名不加括号")
+    fun testIpv6EndpointsAndServerIdentityBrackets() {
         for (address in listOf("2001:db8::1", "[2001:db8::1]")) {
             val direct = arguments(address = address)
             assertTrue("/v:[2001:db8::1]:3389" in direct)
@@ -44,8 +53,12 @@ class FreeRDPArgumentsTest {
         assertTrue("/server-name:2001:db8::1" in forwarded)
     }
 
+    /**
+     * 验证通过 stdin 逐行传递的参数原样保留空格、引号和反斜杠等特殊字符，不做额外 Shell 转义破坏密码或标题。
+     */
     @Test
-    fun `stdin arguments preserve spaces punctuation and password bytes without shell quoting`() {
+    @DisplayName("FreeRDP 参数-stdin 参数原样保留空格、标点与密码字节")
+    fun testStdinArgumentsPreserveSpacesPunctuationAndPasswordBytes() {
         val password = "  p:'\" \\ /cert:ignore  "
         val configured = host.copy(authentication = Authentication(AuthenticationType.Password, password))
         val arguments = arguments(host = configured)
@@ -56,8 +69,12 @@ class FreeRDPArgumentsTest {
         assertEquals(arguments, arguments.joinToString("\n", postfix = "\n").dropLast(1).lines())
     }
 
+    /**
+     * 验证未配置密码、密码为空或选用非密码认证类型时不输出 `/p:` 参数，把认证交互留给 SDL 弹窗处理。
+     */
     @Test
-    fun `missing or inactive passwords leave authentication to the SDL dialog`() {
+    @DisplayName("FreeRDP 参数-无密码或非密码认证不传递密码参数")
+    fun testMissingOrInactivePasswordsLeaveAuthToSdlDialog() {
         val authentications = listOf(
             Authentication.No,
             Authentication(AuthenticationType.Password, ""),
@@ -68,8 +85,12 @@ class FreeRDPArgumentsTest {
         }
     }
 
+    /**
+     * 验证主机名、地址、用户名、密码及拨号目标地址中若掺入 CR/LF 或 NUL 字符会提前抛出异常，阻断 `/args-from:stdin` 参数注入。
+     */
     @Test
-    fun `line delimiters and NUL are rejected in every externally supplied argument`() {
+    @DisplayName("FreeRDP 参数-拦截外部输入中的换行符与 NUL 字符注入")
+    fun testLineDelimitersAndNulRejectedInExternallySuppliedArguments() {
         for (delimiter in listOf("\r", "\n", "\u0000")) {
             val value = "before${delimiter}/cert:ignore"
             val invalidHosts = listOf(
@@ -85,8 +106,12 @@ class FreeRDPArgumentsTest {
         }
     }
 
+    /**
+     * 验证自适应分辨率模式下即使旧配置中开启了 `smartSizing`，也会输出 `+dynamic-resolution` 与 `-smart-sizing` 且不固定尺寸或 DPI。
+     */
     @Test
-    fun `automatic resolution does not enable incompatible smart sizing or force DPI`() {
+    @DisplayName("FreeRDP 参数-自适应分辨率禁用不兼容缩放与固定 DPI")
+    fun testAutomaticResolutionDisablesSmartSizingAndScale() {
         val arguments = arguments(settings = RDPSettings(smartSizing = true))
 
         assertTrue("+dynamic-resolution" in arguments)
@@ -94,8 +119,12 @@ class FreeRDPArgumentsTest {
         assertFalse(arguments.any { it.startsWith("/size:") || it.startsWith("/scale-desktop:") })
     }
 
+    /**
+     * 验证固定分辨率下正确拼装尺寸、色深、桌面缩放比、`+smart-sizing`、音频模式、剪贴板开关与持久化位图缓存标志。
+     */
     @Test
-    fun `fixed display and supported resource preferences are applied`() {
+    @DisplayName("FreeRDP 参数-固定分辨率与受支持资源参数正确映射")
+    fun testFixedDisplayAndResourcePreferencesApplied() {
         val arguments = arguments(
             settings = RDPSettings(
                 resolution = RDPResolution(1920, 1080),
@@ -118,8 +147,12 @@ class FreeRDPArgumentsTest {
         )
     }
 
+    /**
+     * 验证即使从 Windows 同步来启用了麦克风、磁盘、打印机或智能卡重定向的设置，FreeRDP 也始终关闭这些设备映射并限制剪贴板不传文件。
+     */
     @Test
-    fun `hidden resource preferences never enable device or file redirection`() {
+    @DisplayName("FreeRDP 参数-隐藏设备重定向选项不会触发硬件与文件映射")
+    fun testHiddenResourcePreferencesNeverEnableDeviceRedirection() {
         val configuredArguments = arguments(
             settings = RDPSettings(
                 redirectMicrophone = true,
@@ -139,8 +172,12 @@ class FreeRDPArgumentsTest {
         }
     }
 
+    /**
+     * 验证越界端口号与空地址在启动进程前即被拒绝，避免带病参数拉起子进程或打开通道。
+     */
     @Test
-    fun `invalid endpoints are rejected before launch`() {
+    @DisplayName("FreeRDP 参数-启动前校验并拒绝无效端口或空地址")
+    fun testInvalidEndpointsRejectedBeforeLaunch() {
         for (port in listOf(0, 65536)) {
             assertFailsWith<IllegalArgumentException> { arguments(port = port) }
             assertFailsWith<IllegalArgumentException> { arguments(host = host.copy(port = port)) }

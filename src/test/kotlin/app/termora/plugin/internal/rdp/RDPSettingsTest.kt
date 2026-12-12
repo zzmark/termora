@@ -1,5 +1,6 @@
 package app.termora.plugin.internal.rdp
 
+import org.junit.jupiter.api.DisplayName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -7,8 +8,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RDPSettingsTest {
+
+    /**
+     * 验证旧版只带 `desktop` 扩展属性的主机配置在解析后会保留固定分辨率，且连接方式与色深默认取 ActiveX 与 32 位。
+     */
     @Test
-    fun `existing hosts keep their saved resolution and open in ActiveX`() {
+    @DisplayName("RDP 配置-已有主机保留历史分辨率并默认选用 ActiveX")
+    fun testExistingHostsKeepSavedResolutionAndDefaultToActiveX() {
         val settings = RDPSettings.fromExtras(mapOf("desktop" to "1920x1080"))
 
         assertEquals(RDPResolution(1920, 1080), settings.resolution)
@@ -17,8 +23,12 @@ class RDPSettingsTest {
         assertEquals(RDPSettings(), RDPSettings.fromExtras(emptyMap()))
     }
 
+    /**
+     * 验证从固定分辨率切回自适应分辨率并合并写回 `extras` 后，原有 `desktop` 值被清空且 `.rdp` 输出开启 `dynamic resolution:i:1`。
+     */
     @Test
-    fun `automatic resolution clears the old desktop value when saving an edit`() {
+    @DisplayName("RDP 配置-自适应分辨率保存时清除旧桌面尺寸")
+    fun testAutomaticResolutionClearsLegacyDesktopOnSave() {
         val old = mapOf("desktop" to "1920x1080")
         val updated = RDPSettings.fromExtras(old).copy(resolution = null)
         val merged = old + updated.toExtras()
@@ -29,8 +39,12 @@ class RDPSettingsTest {
         assertFalse(properties.any { it.startsWith("desktopwidth:") || it.startsWith("desktopheight:") })
     }
 
+    /**
+     * 验证固定分辨率解析器兼容带空格和乘号 `×` / 大小写 `X` 的粘贴文本，并拦截残缺、越界或溢出尺寸。
+     */
     @Test
-    fun `fixed resolution accepts pasted dimensions and rejects invalid sizes`() {
+    @DisplayName("RDP 配置-固定分辨率解析兼容多种格式并拒绝越界尺寸")
+    fun testFixedResolutionAcceptsPastedFormatsAndRejectsOutOfRange() {
         assertEquals(RDPResolution(1920, 1080), RDPResolution.parse(" 1920 × 1080 "))
         assertEquals(RDPResolution(200, 8192), RDPResolution.parse("200X8192"))
         assertNull(RDPResolution.parse("1920x"))
@@ -39,8 +53,12 @@ class RDPSettingsTest {
         assertNull(RDPResolution.parse("9999999999999999999x1080"))
     }
 
+    /**
+     * 验证外部 `mstsc.exe` 模式下的显示参数、DPI 缩放、音频及各类设备重定向选项能够无损序列化与反序列化，并生成完整 `.rdp` 属性行。
+     */
     @Test
-    fun `external connection writes fixed display settings and local resource preferences`() {
+    @DisplayName("RDP 配置-外部连接完整输出显示设置与本地资源重定向属性")
+    fun testExternalConnectionWritesDisplayAndResourceProperties() {
         val settings = RDPSettings(
             connectionMethod = RDPConnectionMethod.EXTERNAL,
             resolution = RDPResolution(1920, 1080),
