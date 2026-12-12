@@ -7,7 +7,11 @@ import java.awt.Container
 import javax.swing.JLabel
 import javax.swing.JScrollPane
 import javax.swing.SwingUtilities
-import kotlin.test.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class SshSystemStatusBarTest {
     private fun labels(component: Component): List<JLabel> = when (component) {
@@ -22,9 +26,12 @@ class SshSystemStatusBarTest {
         else -> null
     }
 
+    /**
+     * 在 EDT 上给 CPU、内存与网络上传/下载标签写入不同位数和单位的样例文本，验证各模块宽度固定且文本不会溢出截断。
+     */
     @Test
-    @DisplayName("数值位数及单位变化时CPU内存与网络模块保持固定宽度")
-    fun preservesModuleWidthsWhenDigitsAndUnitsChange() {
+    @DisplayName("状态栏-数值位数与单位变化时关键指标保持固定宽度")
+    fun testPreservesModuleWidthsWhenDigitsAndUnitsChange() {
         SwingUtilities.invokeAndWait {
             val monitor = SshSystemMonitor()
             val bar = SshSystemStatusBar(Host(name = "test", protocol = "SSH"), monitor, StatusBarPreferences("") {})
@@ -53,13 +60,24 @@ class SshSystemStatusBarTest {
         }
     }
 
+    /**
+     * 验证字节容量格式化规则：小于 100 时保留两位小数、100 起切换整数显示，并在 1024 进位与 `Long.MAX_VALUE` 边界正确换算单位。
+     */
     @Test
-    @DisplayName("容量格式小于100保留两位小数达到100显示整数并处理单位边界")
-    fun formatsBytesWithTwoDecimalsBelow100AndHandlesUnitBoundaries() {
+    @DisplayName("状态栏-字节格式化小数阈值与单位进位边界正确")
+    fun testFormatsBytesAcrossDecimalThresholdsAndUnitBoundaries() {
         val cases = mapOf(
-            0L to "0.00B", 99L to "99.00B", 100L to "100B", 1023L to "1023B", 1024L to "1.00KB",
-            102_389L to "99.99KB", 102_399L to "100KB", 102_400L to "100KB",
-            102_912L to "101KB", 1_048_063L to "1023KB", 1_048_064L to "1.00MB",
+            0L to "0.00B",
+            99L to "99.00B",
+            100L to "100B",
+            1023L to "1023B",
+            1024L to "1.00KB",
+            102_389L to "99.99KB",
+            102_399L to "100KB",
+            102_400L to "100KB",
+            102_912L to "101KB",
+            1_048_063L to "1023KB",
+            1_048_064L to "1.00MB",
             Long.MAX_VALUE to "8.00EB",
         )
         val decimalSeparator = String.format("%.2f", 1.5).first { !it.isDigit() }
@@ -68,9 +86,12 @@ class SshSystemStatusBarTest {
         }
     }
 
+    /**
+     * 验证隐藏/显示状态栏模块时会持久化编码字符串、触发所有注册监听器，并能从已保存字符串完整恢复勾选状态。
+     */
     @Test
-    @DisplayName("模块偏好保存后可恢复并通知所有订阅者")
-    fun restoresSavedModulePreferencesAndNotifiesSubscribers() {
+    @DisplayName("状态栏-模块显隐偏好持久化保存、恢复并通知订阅者")
+    fun testRestoresSavedModulePreferencesAndNotifiesSubscribers() {
         var saved = ""
         val preferences = StatusBarPreferences("") { saved = it }
         var first = 0
@@ -89,9 +110,12 @@ class SshSystemStatusBarTest {
         assertTrue(preferences.visible(StatusModule.Cpu))
     }
 
+    /**
+     * 在 EDT 上切换状态栏宽度为宽屏与窄屏，验证原生横向滚动条始终隐藏、溢出时自动出现并驱动左右滚动按钮、变宽后归位隐藏。
+     */
     @Test
-    @DisplayName("隐藏原生横向滚动条并在窄屏溢出时展示左右滚动按钮")
-    fun hidesHorizontalScrollbarAndControlsOverflowScrollButtons() {
+    @DisplayName("状态栏-隐藏原生滚动条并在窄屏溢出时启用左右滚动按钮")
+    fun testHidesHorizontalScrollbarAndControlsOverflowScrollButtons() {
         SwingUtilities.invokeAndWait {
             val monitor = SshSystemMonitor()
             val bar = SshSystemStatusBar(Host(name = "test", protocol = "SSH"), monitor, StatusBarPreferences("") {})
@@ -134,9 +158,12 @@ class SshSystemStatusBarTest {
         }
     }
 
+    /**
+     * 验证主机名超长时状态栏限制该模块显示宽度不超过 `MAX_HOST_WIDTH`，同时在标签文本和悬停 Tooltip 中保留完整主机名。
+     */
     @Test
-    @DisplayName("超长主机名限制显示宽度并保留完整文本与悬停详情")
-    fun capsHostLabelWidthAndPreservesFullHostnameInTextAndTooltip() {
+    @DisplayName("状态栏-超长主机名限制显示宽度并保留完整文本与悬停详情")
+    fun testCapsHostLabelWidthAndPreservesFullHostnameInTooltip() {
         SwingUtilities.invokeAndWait {
             val longName = "very-long-production-kubernetes-worker-node-hostname-01.example.internal"
             val monitor = SshSystemMonitor()

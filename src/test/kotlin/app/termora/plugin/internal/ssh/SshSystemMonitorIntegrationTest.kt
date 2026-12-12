@@ -1,11 +1,14 @@
 package app.termora.plugin.internal.ssh
 
+import app.termora.SSHDFactory
+import app.termora.SshdTarget
+import app.termora.ssh.SshExtensions
 import org.apache.sshd.client.SshClient
 import org.apache.sshd.client.keyverifier.AcceptAllServerKeyVerifier
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
-import org.testcontainers.containers.GenericContainer
-import org.testcontainers.containers.wait.strategy.Wait
-import org.testcontainers.utility.DockerImageName
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.TestFactory
 import java.time.Duration
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -14,9 +17,11 @@ import javax.swing.SwingUtilities
 import kotlin.test.*
 
 class SshSystemMonitorIntegrationTest {
-    private class LinuxSshContainer : GenericContainer<LinuxSshContainer>(
-        DockerImageName.parse("linuxserver/openssh-server:9.3_p2-r1-ls147"),
-    )
+
+    @BeforeEach
+    fun setUp() {
+        SshExtensions.register()
+    }
 
     private fun next(queue: LinkedBlockingQueue<SystemSnapshot>, predicate: (SystemSnapshot) -> Boolean): SystemSnapshot {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
@@ -35,19 +40,22 @@ class SshSystemMonitorIntegrationTest {
         }
     }
 
-    @Test
-    @DisplayName("真实LinuxSSH采集共享快照并支持总开关浮窗订阅断连与重连")
-    fun sharesLinuxSshSnapshotsAndHandlesEnablementSubscriptionsAndReconnects() {
-        LinuxSshContainer().withEnv("PASSWORD_ACCESS", "true")
-            .withEnv("USER_NAME", "foo").withEnv("USER_PASSWORD", "pass")
-            .withExposedPorts(2222).waitingFor(Wait.forListeningPort())
-            .withStartupTimeout(Duration.ofSeconds(60)).use { container ->
-                container.start()
-                SshClient.setUpDefaultClient().use { client ->
-                    client.serverKeyVerifier = AcceptAllServerKeyVerifier.INSTANCE
-                    client.start()
-                    client.connect("foo", container.host, container.getMappedPort(2222))
-                        .verify(Duration.ofSeconds(10)).session.use { session ->
+    /**
+     * 跨版本验证远端系统状态采集脚本对 CPU、内存、网络、磁盘与登录用户的解析，以及多订阅共享快照、总开关和重连行为。
+     * 依次检查关开关静默、多订阅者收到同一 `SystemSnapshot` 对象、浮窗 `keepSampling` 保活、`stop()` 清空历史及重启后先建基线再采集，并确保全部回调运行在 EDT。
+     */
+    @TestFactory
+    @DisplayName("系统监控-跨 OpenSSH 版本采集共享快照与开关订阅生命周期")
+    fun testSystemSnapshotSampling(): List<DynamicTest> = SSHDFactory.dynamicTests { verifyMonitor(it) }
+
+    private fun verifyMonitor(target: SshdTarget) {
+        SSHDFactory.newContainer(target).use { container ->
+            container.start()
+            SshClient.setUpDefaultClient().use { client ->
+                client.serverKeyVerifier = AcceptAllServerKeyVerifier.INSTANCE
+                client.start()
+                client.connect("foo", container.host, container.getMappedPort(2222))
+                    .verify(Duration.ofSeconds(10)).session.use { session ->
                             session.addPasswordIdentity("pass")
                             session.auth().verify(Duration.ofSeconds(10))
                             val monitor = SshSystemMonitor()
@@ -113,8 +121,8 @@ class SshSystemMonitorIntegrationTest {
                                 otherListener.dispose()
                                 monitor.dispose()
                             }
-                        }
-                }
+                    }
             }
+        }
     }
 }

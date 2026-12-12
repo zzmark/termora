@@ -7,6 +7,7 @@ import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.common.AttributeRepository
 import org.apache.sshd.common.io.IoConnectFuture
 import org.apache.sshd.common.io.IoConnector
+import org.apache.sshd.common.keyprovider.KeyIdentityProvider
 import org.apache.sshd.common.keyprovider.KeyPairProvider
 import org.apache.sshd.core.CoreModuleProperties
 import org.apache.sshd.server.SshServer
@@ -62,6 +63,7 @@ class SshSocks5ClientConnectorTest {
     ) : AutoCloseable {
         private val serverSocket = ServerSocket(0, 16, InetAddress.getLoopbackAddress())
         private val activeSockets = CopyOnWriteArrayList<Socket>()
+
         @Volatile
         private var closed = false
 
@@ -141,17 +143,20 @@ class SshSocks5ClientConnectorTest {
                         input.readFully(addr)
                         InetAddress.getByAddress(addr).hostAddress
                     }
+
                     3 -> {
                         val len = input.readUnsignedByte()
                         val domain = ByteArray(len)
                         input.readFully(domain)
                         domain.toString(Charsets.US_ASCII)
                     }
+
                     4 -> {
                         val addr = ByteArray(16)
                         input.readFully(addr)
                         InetAddress.getByAddress(addr).hostAddress
                     }
+
                     else -> error("Unsupported ATYP: $atyp")
                 }
                 val port = (input.readUnsignedByte() shl 8) or input.readUnsignedByte()
@@ -248,13 +253,10 @@ class SshSocks5ClientConnectorTest {
     }
 
     private fun startTestSshServer(): SshServer {
-        val keyGen = KeyPairGenerator.getInstance("RSA")
-        keyGen.initialize(2048)
-        val hostKey = keyGen.generateKeyPair()
         val server = SshServer.setUpDefaultServer()
         server.host = "127.0.0.1"
         server.port = 0
-        server.keyPairProvider = KeyPairProvider.wrap(hostKey)
+        server.keyPairProvider = KeyPairProvider.wrap(hostKeyPair)
         server.passwordAuthenticator = PasswordAuthenticator { username, password, _ ->
             username == "test" && password == "secret"
         }
@@ -283,16 +285,19 @@ class SshSocks5ClientConnectorTest {
             }
             .build() as JGitSshClient
         client.serverKeyVerifier = AcceptAllServerKeyVerifier.INSTANCE
-        client.keyIdentityProvider = org.apache.sshd.common.keyprovider.KeyIdentityProvider { mutableListOf() }
+        client.keyIdentityProvider = KeyIdentityProvider { mutableListOf() }
         client.setKeyPasswordProviderFactory { IdentityPasswordProvider(CredentialsProvider.getDefault()) }
         CoreModuleProperties.IO_CONNECT_TIMEOUT.set(client, Duration.ofSeconds(10))
         client.start()
         return client
     }
 
+    /**
+     * 通过匿名本地 SOCKS5 代理连接嵌入式 SSH 服务端并接收标准 10 字节 IPv4 响应，验证能顺利进入认证并完成密码登录。
+     */
     @Test
-    @DisplayName("匿名SOCKS5返回标准10字节IPv4响应时完整完成SSH密钥交换与认证")
-    fun anonymousSocks5WithStandardIpv4ReplyCompletesSshHandshakeAndAuth() {
+    @DisplayName("SOCKS5 代理-匿名返回标准 10 字节 IPv4 响应完成 SSH 握手与认证")
+    fun testAnonymousSocks5WithStandardIpv4ReplyCompletesAuth() {
         startTestSshServer().use { sshd ->
             FakeSocks5Proxy(targetPort = sshd.port).use { proxy ->
                 openProxiedClient(proxy.address).use { client ->
@@ -320,9 +325,12 @@ class SshSocks5ClientConnectorTest {
         }
     }
 
+    /**
+     * 针对未本地解析的域名目标发起带密码认证的 SOCKS5 请求，验证发送用户名/密码选项、`ATYP=3` 域名报文并在 FQDN 格式 CONNECT 响应下完成认证。
+     */
     @Test
-    @DisplayName("带密码认证的SOCKS5支持远程域名解析与FQDN类型CONNECT响应")
-    fun passwordAuthenticatedSocks5WithRemoteDomainAndFqdnReplyCompletesAuth() {
+    @DisplayName("SOCKS5 代理-带密码认证支持远程域名解析与 FQDN 类型响应")
+    fun testPasswordAuthenticatedSocks5WithRemoteDomainAndFqdnReply() {
         startTestSshServer().use { sshd ->
             FakeSocks5Proxy(
                 targetPort = sshd.port,
@@ -365,9 +373,12 @@ class SshSocks5ClientConnectorTest {
         }
     }
 
+    /**
+     * 模拟 22 字节 IPv6 CONNECT 响应被 TCP 拆分为两次到达，验证连接器状态机在收到完整包头后再放行上层 SSH 握手。
+     */
     @Test
-    @DisplayName("IPv6格式22字节CONNECT响应拆包分片返回时仍能正常握手")
-    fun fragmentedIpv6ConnectReplyCompletesSshHandshakeAndAuth() {
+    @DisplayName("SOCKS5 代理-IPv6 22 字节 CONNECT 响应拆包到达时正常握手")
+    fun testFragmentedIpv6ConnectReplyCompletesSshHandshake() {
         startTestSshServer().use { sshd ->
             FakeSocks5Proxy(
                 targetPort = sshd.port,
@@ -399,9 +410,12 @@ class SshSocks5ClientConnectorTest {
         }
     }
 
+    /**
+     * 将 SOCKS5 CONNECT 成功响应与服务端首行 `SSH-2.0-...` Banner 粘在同一包内下发，验证多余字节被正确回传而不丢失。
+     */
     @Test
-    @DisplayName("SOCKS5响应与目标SSH服务器Banner粘包到达时不丢弃且不损坏Banner")
-    fun coalescedConnectReplyAndSshBannerCompletesSshHandshakeAndAuth() {
+    @DisplayName("SOCKS5 代理-CONNECT 响应与 SSH Banner 粘包到达时不损坏传输")
+    fun testCoalescedConnectReplyAndSshBannerCompletesHandshake() {
         startTestSshServer().use { sshd ->
             FakeSocks5Proxy(
                 targetPort = sshd.port,
@@ -430,9 +444,12 @@ class SshSocks5ClientConnectorTest {
         }
     }
 
+    /**
+     * 分别模拟代理返回 `REP=5` 拒绝连接以及子协商密码校验失败，验证会话立即关闭并报错而不挂起等待。
+     */
     @Test
-    @DisplayName("SOCKS5拒绝连接或密码认证失败时立即失败不挂起")
-    fun socks5ConnectRejectionAndAuthFailureFailPromptly() {
+    @DisplayName("SOCKS5 代理-拒绝连接或密码认证失败时立即报错关闭")
+    fun testSocks5ConnectRejectionAndAuthFailureFailPromptly() {
         startTestSshServer().use { sshd ->
             FakeSocks5Proxy(
                 targetPort = sshd.port,
@@ -489,13 +506,22 @@ class SshSocks5ClientConnectorTest {
         }
     }
 
+    /**
+     * 验证 `parseIpLiteral` 能准确编码 IPv4 与带方括号的 IPv6 地址字节，并对域名返回 null 以交由代理端做远端 DNS 解析。
+     */
     @Test
-    @DisplayName("IP字面量解析可区分IPv4与IPv6并避免域名触发本地解析")
-    fun parsesIpLiteralsAndLeavesDomainNamesForRemoteResolution() {
+    @DisplayName("SOCKS5 代理-IP 字面量识别与域名留给远端解析")
+    fun testParsesIpLiteralsAndLeavesDomainsForRemoteResolution() {
         assertContentEquals(byteArrayOf(127, 0, 0, 1), SshSocks5ClientConnector.parseIpLiteral("127.0.0.1"))
         val ipv6 = SshSocks5ClientConnector.parseIpLiteral("[2001:db8::1]")
         assertNotNull(ipv6)
         assertEquals(16, ipv6.size)
         assertNull(SshSocks5ClientConnector.parseIpLiteral("zzmark.top"))
+    }
+
+    companion object {
+        private val hostKeyPair by lazy {
+            KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        }
     }
 }

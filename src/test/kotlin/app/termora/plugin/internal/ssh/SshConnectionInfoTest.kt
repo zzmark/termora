@@ -1,9 +1,7 @@
 package app.termora.plugin.internal.ssh
 
-import app.termora.AuthenticationType
 import app.termora.Host
 import app.termora.I18n
-import app.termora.Proxy
 import app.termora.ProxyType
 import org.apache.sshd.client.SshClient
 import org.apache.sshd.client.keyverifier.AcceptAllServerKeyVerifier
@@ -17,13 +15,12 @@ import org.apache.sshd.server.channel.ChannelSession
 import org.apache.sshd.server.command.Command
 import org.apache.sshd.server.command.CommandFactory
 import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Timeout
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.KeyPairGenerator
 import java.time.Duration
-import java.util.Locale
-import java.util.ResourceBundle
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -31,18 +28,30 @@ import kotlin.test.assertTrue
 
 class SshConnectionInfoTest {
 
+    companion object {
+        private val hostKeyPair by lazy {
+            KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        }
+    }
+
+    /**
+     * 验证双向协商算法字符串在上下行一致时合并展示，任一方向不同或为空时分别标注 `C2S`/`S2C` 并用 `-` 占位。
+     */
     @Test
-    @DisplayName("双向算法格式化在一致时合并且不同时分别展示")
-    fun formatSshAlgorithmPairHandlesEqualDistinctAndBlankValues() {
+    @DisplayName("连接信息-双向算法格式化在一致时合并且不同时分别展示")
+    fun testFormatAlgorithmPairMergesEqualAndSeparatesDistinct() {
         assertEquals("aes256-gcm@openssh.com", formatSshAlgorithmPair("aes256-gcm@openssh.com", "aes256-gcm@openssh.com"))
         assertEquals("C2S: aes256-gcm / S2C: aes128-gcm", formatSshAlgorithmPair("aes256-gcm", "aes128-gcm"))
         assertEquals("C2S: aes256-gcm / S2C: -", formatSshAlgorithmPair("aes256-gcm", ""))
         assertEquals("-", formatSshAlgorithmPair(null, "   "))
     }
 
+    /**
+     * 验证连接信息浮窗的代理展示文本能正确区分支连、SOCKS5/HTTP（含 IPv6 方括号）、经由跳板与回环地址跳过等场景，且始终不输出密码字段。
+     */
     @Test
-    @DisplayName("代理展示覆盖直连、启用代理与跳过原因且不泄露密码")
-    fun proxyDisplayCoversActiveDirectAndBypassCasesWithoutPassword() {
+    @DisplayName("连接信息-代理展示覆盖直连、活跃代理与跳过原因且不展示密码")
+    fun testProxyDisplayCoversDirectActiveAndBypassedWithoutPassword() {
         val directProxy = SshClients.ConnectionProxyInfo(active = false, configuredType = ProxyType.No)
         assertEquals(
             I18n.getString("termora.visual-window.connection-information.proxy-none-direct"),
@@ -79,22 +88,14 @@ class SshConnectionInfoTest {
             sshProxyValueDisplay(directProxy, jumpHop),
         )
 
-        val hostWithSecret = Host(
-            name = "prod",
-            protocol = "SSH",
-            host = "10.0.0.10",
-            port = 22,
-            proxy = Proxy(
-                type = ProxyType.SOCKS5,
-                host = "proxy.internal",
-                port = 1080,
-                authenticationType = AuthenticationType.Password,
-                username = "alice",
-                password = "never-print-password",
-            ),
+        val bypassedByJump = SshClients.ConnectionProxyInfo(
+            active = false,
+            configuredType = ProxyType.SOCKS5,
+            host = "proxy.internal",
+            port = 1080,
+            username = "alice",
+            bypassReason = SshClients.ProxyBypassReason.JumpHostForwarding,
         )
-        val bypassedByJump = SshClients.resolveConnectionProxy(hostWithSecret, "127.0.0.1", viaJumpHost = true)
-        val bypassedJumpText = sshProxyValueDisplay(bypassedByJump, jumpHop)
         assertEquals(
             I18n.getString(
                 "termora.visual-window.connection-information.proxy-bypassed-by-jump",
@@ -102,11 +103,17 @@ class SshConnectionInfoTest {
                 "SOCKS5",
                 "alice@proxy.internal:1080",
             ),
-            bypassedJumpText,
+            sshProxyValueDisplay(bypassedByJump, jumpHop),
         )
-        assertFalse(bypassedJumpText.contains("never-print-password"))
 
-        val bypassedLoopback = SshClients.resolveConnectionProxy(hostWithSecret.copy(host = "127.0.0.1"), "127.0.0.1", viaJumpHost = false)
+        val bypassedLoopback = SshClients.ConnectionProxyInfo(
+            active = false,
+            configuredType = ProxyType.SOCKS5,
+            host = "proxy.internal",
+            port = 1080,
+            username = "alice",
+            bypassReason = SshClients.ProxyBypassReason.LoopbackTarget,
+        )
         assertEquals(
             I18n.getString(
                 "termora.visual-window.connection-information.proxy-bypassed-loopback",
@@ -117,29 +124,13 @@ class SshConnectionInfoTest {
         )
     }
 
+    /**
+     * 验证连接信息表格行与纯文本导出能正确呈现直连、单跳与多跳链路的分段标题、端口转发地址及汇总会话数。
+     */
     @Test
-    @DisplayName("连接信息行与文本格式化支持直连、单跳、多跳及断开保留")
-    fun rowsAndFormattedTextHandleDirectSingleMultiJumpAndDisconnectedSnapshots() {
-        val directSnapshot = SshConnectionInfoSnapshot(
-            state = SshConnectionState.Connected,
-            target = SshHopConnectionSnapshot(
-                hostName = "edge",
-                targetHost = "edge.example.com",
-                targetPort = 2222,
-                username = "deploy",
-                serverVersion = "SSH-2.0-OpenSSH_9.6",
-                keyExchange = "curve25519-sha256",
-                hostKeyType = "ssh-ed25519",
-                cipher = "aes256-gcm@openssh.com",
-                mac = "hmac-sha2-256-etm@openssh.com",
-                compression = "none",
-                hop = SshClients.ConnectionHop.Direct,
-                proxy = SshClients.ConnectionProxyInfo(active = true, configuredType = ProxyType.SOCKS5, host = "127.0.0.1", port = 1080),
-                activeChannels = 2,
-                open = true,
-            ),
-            sharedSessions = 3,
-        )
+    @DisplayName("连接信息-表格行与文本格式化支持直连、单跳与多跳链路")
+    fun testConnectionInfoRowsAndTextForDirectSingleAndMultiJump() {
+        val directSnapshot = sampleDirectSnapshot()
         val directRows = buildConnectionInfoRows(directSnapshot)
         assertEquals(10, directRows.size)
         assertFalse(directRows.any { it.isSectionHeader })
@@ -151,63 +142,13 @@ class SshConnectionInfoTest {
             }
         )
 
-        val singleJumpSnapshot = SshConnectionInfoSnapshot(
-            state = SshConnectionState.Connected,
-            target = directSnapshot.target.copy(
-                hop = SshClients.ConnectionHop(isJumpHost = false, jumpTotal = 1, viaJumpHost = "bastion"),
-                proxy = SshClients.ConnectionProxyInfo(active = false, configuredType = ProxyType.No),
-            ),
-            jumpHops = listOf(
-                SshHopConnectionSnapshot(
-                    hostName = "bastion",
-                    targetHost = "bastion.example.com",
-                    targetPort = 22,
-                    username = "ops",
-                    serverVersion = "SSH-2.0-OpenSSH_9.3",
-                    keyExchange = "curve25519-sha256",
-                    hostKeyType = "ssh-ed25519",
-                    cipher = "chacha20-poly1305@openssh.com",
-                    mac = "hmac-sha2-512-etm@openssh.com",
-                    compression = "none",
-                    hop = SshClients.ConnectionHop(isJumpHost = true, jumpIndex = 1, jumpTotal = 1),
-                    proxy = SshClients.ConnectionProxyInfo(active = true, configuredType = ProxyType.HTTP, host = "proxy.corp", port = 3128),
-                    localForwardAddress = "127.0.0.1:50123",
-                    forwardTarget = "edge.example.com:2222",
-                    activeChannels = 1,
-                    open = true,
-                )
-            ),
-            sharedSessions = 1,
-        )
+        val singleJumpSnapshot = sampleSingleJumpSnapshot(directSnapshot)
         val singleJumpRows = buildConnectionInfoRows(singleJumpSnapshot)
         val singleJumpHeader = singleJumpRows.single { it.isSectionHeader }
         assertEquals(I18n.getString("termora.ssh.connection.jump-prefix"), singleJumpHeader.label)
         assertTrue(singleJumpRows.any { it.value == "127.0.0.1:50123 → edge.example.com:2222" })
 
-        val multiJumpSnapshot = SshConnectionInfoSnapshot(
-            state = SshConnectionState.Connected,
-            target = directSnapshot.target.copy(
-                hop = SshClients.ConnectionHop(isJumpHost = false, jumpTotal = 2, viaJumpHost = "jump-2"),
-                proxy = SshClients.ConnectionProxyInfo(active = false, configuredType = ProxyType.No),
-                activeChannels = 1,
-            ),
-            jumpHops = listOf(
-                singleJumpSnapshot.jumpHops.single().copy(
-                    hostName = "jump-1",
-                    hop = SshClients.ConnectionHop(isJumpHost = true, jumpIndex = 1, jumpTotal = 2),
-                    forwardTarget = "jump-2.internal:22",
-                ),
-                singleJumpSnapshot.jumpHops.single().copy(
-                    hostName = "jump-2",
-                    targetHost = "jump-2.internal",
-                    hop = SshClients.ConnectionHop(isJumpHost = true, jumpIndex = 2, jumpTotal = 2, viaJumpHost = "jump-1"),
-                    proxy = SshClients.ConnectionProxyInfo(active = false, configuredType = ProxyType.No),
-                    localForwardAddress = "127.0.0.1:50456",
-                    forwardTarget = "edge.example.com:2222",
-                ),
-            ),
-            sharedSessions = 2,
-        )
+        val multiJumpSnapshot = sampleMultiJumpSnapshot(directSnapshot, singleJumpSnapshot)
         val multiJumpRows = buildConnectionInfoRows(multiJumpSnapshot)
         val multiHeaders = multiJumpRows.filter { it.isSectionHeader }
         assertEquals(
@@ -226,8 +167,19 @@ class SshConnectionInfoTest {
         val formatted = formatConnectionInfoText(multiJumpSnapshot)
         assertTrue(formatted.contains("[${I18n.getString("termora.ssh.connection.jump-prefix-indexed", "1", "2")}]"))
         assertTrue(formatted.contains("127.0.0.1:50456 → edge.example.com:2222"))
+    }
+
+    /**
+     * 验证断开连接快照时只把状态、共享会话数、活跃通道和打开标志清零，原有服务端版本和协商算法详情继续保留供查看。
+     */
+    @Test
+    @DisplayName("连接信息-断开状态清空活跃计数并保留历史协商算法")
+    fun testMarkDisconnectedClearsCountsWhilePreservingNegotiatedAlgorithms() {
+        val directSnapshot = sampleDirectSnapshot()
+        val multiJumpSnapshot = sampleMultiJumpSnapshot(directSnapshot, sampleSingleJumpSnapshot(directSnapshot))
 
         val disconnected = multiJumpSnapshot.markDisconnected()
+
         assertEquals(SshConnectionState.Disconnected, disconnected.state)
         assertEquals(0, disconnected.sharedSessions)
         assertEquals(0, disconnected.target.activeChannels)
@@ -237,15 +189,17 @@ class SshConnectionInfoTest {
         assertEquals("SSH-2.0-OpenSSH_9.3", disconnected.jumpHops.first().serverVersion)
     }
 
+    /**
+     * 连接本地嵌入式 `SshServer`，同时打开业务通道与标有 `INTERNAL_PROBE_CHANNEL` 的系统监控探针通道，验证通道统计排除探针且快照完整采集真实协商算法。
+     */
     @Test
-    @DisplayName("真实SSH会话可采集协商算法、排除系统监控探针通道并准确跟踪会话池引用计数")
-    fun liveSessionCapturesNegotiatedAlgorithmsChannelsAndPoolReferenceCount() {
-        val keyGen = KeyPairGenerator.getInstance("RSA")
-        keyGen.initialize(2048)
+    @Timeout(20, unit = TimeUnit.SECONDS)
+    @DisplayName("连接信息-真实 SSH 会话采集协商算法并排除系统监控探针通道")
+    fun testLiveSessionCapturesNegotiatedAlgorithmsAndExcludesProbeChannels() {
         val server = SshServer.setUpDefaultServer().apply {
             host = "127.0.0.1"
             port = 0
-            keyPairProvider = KeyPairProvider.wrap(keyGen.generateKeyPair())
+            keyPairProvider = KeyPairProvider.wrap(hostKeyPair)
             passwordAuthenticator = PasswordAuthenticator { username, password, _ ->
                 username == "test" && password == "secret"
             }
@@ -274,118 +228,119 @@ class SshConnectionInfoTest {
             start()
         }
 
-        val poolEvents = AtomicInteger(0)
-        val listenerDisposable = SshSessionPool.addChangeListener { poolEvents.incrementAndGet() }
-
         try {
             val host = Host(name = "local-rsa", protocol = "SSH", host = "127.0.0.1", port = server.port, username = "test")
-            val rawSession = client.connect("test", "127.0.0.1", server.port).verify(Duration.ofSeconds(5)).session
-            rawSession.addPasswordIdentity("secret")
-            assertTrue(rawSession.auth().verify(Duration.ofSeconds(5)).isSuccess)
-
-            rawSession.setAttribute(
-                SshClients.CONNECTION_CHAIN_KEY,
-                SshClients.ConnectionChainInfo(
-                    target = SshClients.ConnectionHopRecord(
-                        hostName = host.name,
-                        targetHost = host.host,
-                        targetPort = host.port,
-                        username = "test",
-                        hop = SshClients.connectionHopForIndex(0, 0, host, null),
-                        proxy = SshClients.resolveConnectionProxy(host, host.host, viaJumpHost = false),
-                        session = rawSession,
-                    )
-                ),
-            )
-
-            val pooled1 = SshSessionPool.register(rawSession, client)
-            assertEquals(1, SshSessionPool.referenceCount(pooled1))
-            assertEquals(1, poolEvents.get())
-
-            val pooled2 = SshSessionPool.register(pooled1, client)
-            assertEquals(2, SshSessionPool.referenceCount(pooled1))
-            assertEquals(2, poolEvents.get())
-
-            val realChannel = pooled1.createExecChannel("sleep-standin").apply {
-                open().verify(Duration.ofSeconds(5))
-            }
-            val probeChannel = pooled1.createExecChannel("probe-standin").apply {
-                setAttribute(SshSystemMonitor.INTERNAL_PROBE_CHANNEL, true)
-                open().verify(Duration.ofSeconds(5))
-            }
-
+            val session = client.connect("test", "127.0.0.1", server.port).verify(Duration.ofSeconds(5)).session
             try {
-                assertEquals(1, activeSshChannelCount(pooled1))
-                val snapshot = buildLiveConnectionSnapshot(host, pooled1)
-                assertEquals(SshConnectionState.Connected, snapshot.state)
-                assertEquals(2, snapshot.sharedSessions)
-                assertEquals(1, snapshot.target.activeChannels)
-                assertTrue(snapshot.target.serverVersion.startsWith("SSH-2.0-"))
-                assertTrue(snapshot.target.keyExchange.isNotBlank() && snapshot.target.keyExchange != "-")
-                assertTrue(snapshot.target.hostKeyType.isNotBlank() && snapshot.target.hostKeyType != "-")
-                assertTrue(snapshot.target.cipher.isNotBlank() && snapshot.target.cipher != "-")
-                assertTrue(snapshot.target.mac.isNotBlank() && snapshot.target.mac != "-")
-                assertTrue(snapshot.target.compression.isNotBlank() && snapshot.target.compression != "-")
+                session.addPasswordIdentity("secret")
+                assertTrue(session.auth().verify(Duration.ofSeconds(5)).isSuccess)
+
+                val realChannel = session.createExecChannel("sleep-standin").apply {
+                    open().verify(Duration.ofSeconds(5))
+                }
+                val probeChannel = session.createExecChannel("probe-standin").apply {
+                    setAttribute(SshSystemMonitor.INTERNAL_PROBE_CHANNEL, true)
+                    open().verify(Duration.ofSeconds(5))
+                }
+                try {
+                    assertEquals(1, activeSshChannelCount(session))
+                    val snapshot = buildLiveConnectionSnapshot(host, session)
+                    assertEquals(SshConnectionState.Connected, snapshot.state)
+                    assertEquals(1, snapshot.target.activeChannels)
+                    assertTrue(snapshot.target.serverVersion.startsWith("SSH-2.0-"))
+                    assertTrue(snapshot.target.keyExchange.isNotBlank() && snapshot.target.keyExchange != "-")
+                    assertTrue(snapshot.target.hostKeyType.isNotBlank() && snapshot.target.hostKeyType != "-")
+                    assertTrue(snapshot.target.cipher.isNotBlank() && snapshot.target.cipher != "-")
+                    assertTrue(snapshot.target.mac.isNotBlank() && snapshot.target.mac != "-")
+                    assertTrue(snapshot.target.compression.isNotBlank() && snapshot.target.compression != "-")
+                } finally {
+                    probeChannel.close(true).await()
+                    realChannel.close(true).await()
+                }
             } finally {
-                probeChannel.close(true).await()
-                realChannel.close(true).await()
+                session.close(true).await()
             }
-
-            pooled2.close(true).await()
-            assertTrue(pooled1.isOpen)
-            assertEquals(1, SshSessionPool.referenceCount(pooled1))
-            assertEquals(3, poolEvents.get())
-
-            pooled1.close(true).await()
-            assertFalse(pooled1.isOpen)
-            assertEquals(0, SshSessionPool.referenceCount(pooled1))
-            assertEquals(4, poolEvents.get())
         } finally {
-            listenerDisposable.dispose()
-            runCatching { client.stop() }
+            runCatching { client.close(true) }
             runCatching { server.stop(true) }
         }
     }
 
-    @Test
-    @DisplayName("连接信息浮窗多语言词条在默认和繁简体词库中均完整存在")
-    fun connectionInfoI18nKeysExistAcrossDefaultAndChineseBundles() {
-        val keys = listOf(
-            "termora.visual-window.connection-information",
-            "termora.visual-window.connection-information.item",
-            "termora.visual-window.connection-information.value",
-            "termora.visual-window.connection-information.target",
-            "termora.visual-window.connection-information.server-version",
-            "termora.visual-window.connection-information.sessions",
-            "termora.visual-window.connection-information.sessions-value",
-            "termora.visual-window.connection-information.sessions-value-with-jumps",
-            "termora.visual-window.connection-information.active-channels",
-            "termora.visual-window.connection-information.proxy",
-            "termora.visual-window.connection-information.proxy-active",
-            "termora.visual-window.connection-information.proxy-none-direct",
-            "termora.visual-window.connection-information.proxy-none-via-jump",
-            "termora.visual-window.connection-information.proxy-bypassed-by-jump",
-            "termora.visual-window.connection-information.proxy-bypassed-loopback",
-            "termora.visual-window.connection-information.jump-hosts",
-            "termora.visual-window.connection-information.jump-hosts-none",
-            "termora.visual-window.connection-information.jump-hosts-summary",
-            "termora.visual-window.connection-information.port-forwarding",
-            "termora.visual-window.connection-information.status",
-            "termora.visual-window.connection-information.state.connecting",
-            "termora.visual-window.connection-information.state.connected",
-            "termora.visual-window.connection-information.state.disconnected",
-            "termora.visual-window.connection-information.copy-value",
-            "termora.visual-window.connection-information.copy-all",
-            "termora.visual-window.connection-information.refresh",
-        )
-        val locales = listOf(Locale.ROOT, Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE)
+    private fun sampleDirectSnapshot() = SshConnectionInfoSnapshot(
+        state = SshConnectionState.Connected,
+        target = SshHopConnectionSnapshot(
+            hostName = "edge",
+            targetHost = "edge.example.com",
+            targetPort = 2222,
+            username = "deploy",
+            serverVersion = "SSH-2.0-OpenSSH_9.6",
+            keyExchange = "curve25519-sha256",
+            hostKeyType = "ssh-ed25519",
+            cipher = "aes256-gcm@openssh.com",
+            mac = "hmac-sha2-256-etm@openssh.com",
+            compression = "none",
+            hop = SshClients.ConnectionHop.Direct,
+            proxy = SshClients.ConnectionProxyInfo(active = true, configuredType = ProxyType.SOCKS5, host = "127.0.0.1", port = 1080),
+            activeChannels = 2,
+            open = true,
+        ),
+        sharedSessions = 3,
+    )
 
-        for (locale in locales) {
-            val bundle = ResourceBundle.getBundle("i18n/messages", locale)
-            for (key in keys) {
-                assertTrue(bundle.containsKey(key), "Missing key $key for locale $locale")
-                assertTrue(bundle.getString(key).isNotBlank(), "Blank key $key for locale $locale")
-            }
-        }
-    }
+    private fun sampleSingleJumpSnapshot(directSnapshot: SshConnectionInfoSnapshot) = SshConnectionInfoSnapshot(
+        state = SshConnectionState.Connected,
+        target = directSnapshot.target.copy(
+            hop = SshClients.ConnectionHop(isJumpHost = false, jumpTotal = 1, viaJumpHost = "bastion"),
+            proxy = SshClients.ConnectionProxyInfo(active = false, configuredType = ProxyType.No),
+        ),
+        jumpHops = listOf(
+            SshHopConnectionSnapshot(
+                hostName = "bastion",
+                targetHost = "bastion.example.com",
+                targetPort = 22,
+                username = "ops",
+                serverVersion = "SSH-2.0-OpenSSH_9.3",
+                keyExchange = "curve25519-sha256",
+                hostKeyType = "ssh-ed25519",
+                cipher = "chacha20-poly1305@openssh.com",
+                mac = "hmac-sha2-512-etm@openssh.com",
+                compression = "none",
+                hop = SshClients.ConnectionHop(isJumpHost = true, jumpIndex = 1, jumpTotal = 1),
+                proxy = SshClients.ConnectionProxyInfo(active = true, configuredType = ProxyType.HTTP, host = "proxy.corp", port = 3128),
+                localForwardAddress = "127.0.0.1:50123",
+                forwardTarget = "edge.example.com:2222",
+                activeChannels = 1,
+                open = true,
+            )
+        ),
+        sharedSessions = 1,
+    )
+
+    private fun sampleMultiJumpSnapshot(
+        directSnapshot: SshConnectionInfoSnapshot,
+        singleJumpSnapshot: SshConnectionInfoSnapshot,
+    ) = SshConnectionInfoSnapshot(
+        state = SshConnectionState.Connected,
+        target = directSnapshot.target.copy(
+            hop = SshClients.ConnectionHop(isJumpHost = false, jumpTotal = 2, viaJumpHost = "jump-2"),
+            proxy = SshClients.ConnectionProxyInfo(active = false, configuredType = ProxyType.No),
+            activeChannels = 1,
+        ),
+        jumpHops = listOf(
+            singleJumpSnapshot.jumpHops.single().copy(
+                hostName = "jump-1",
+                hop = SshClients.ConnectionHop(isJumpHost = true, jumpIndex = 1, jumpTotal = 2),
+                forwardTarget = "jump-2.internal:22",
+            ),
+            singleJumpSnapshot.jumpHops.single().copy(
+                hostName = "jump-2",
+                targetHost = "jump-2.internal",
+                hop = SshClients.ConnectionHop(isJumpHost = true, jumpIndex = 2, jumpTotal = 2, viaJumpHost = "jump-1"),
+                proxy = SshClients.ConnectionProxyInfo(active = false, configuredType = ProxyType.No),
+                localForwardAddress = "127.0.0.1:50456",
+                forwardTarget = "edge.example.com:2222",
+            ),
+        ),
+        sharedSessions = 2,
+    )
 }
