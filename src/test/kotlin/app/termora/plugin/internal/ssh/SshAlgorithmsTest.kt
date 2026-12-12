@@ -4,18 +4,31 @@ import app.termora.Authentication
 import app.termora.AuthenticationType
 import app.termora.Host
 import app.termora.Options
+import app.termora.ssh.SshExtensions
 import org.apache.sshd.client.ClientBuilder
 import org.apache.sshd.common.kex.BuiltinDHFactories
 import org.apache.sshd.common.kex.KexProposalOption
 import org.apache.sshd.common.util.security.SecurityUtils
-import java.io.InputStreamReader
-import java.nio.charset.StandardCharsets
-import java.util.Properties
-import kotlin.test.*
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class SshAlgorithmsTest {
+
+    @BeforeEach
+    fun setUp() {
+        SshExtensions.register()
+    }
+
+    /**
+     * 验证密钥交换默认策略以 MINA 默认列表作为正常优先级，并将兼容警告算法保留在警告区且不遗漏可用算法。
+     */
     @Test
-    fun `default policy starts with MINA priority and keeps compatibility algorithms in warning region`() {
+    @DisplayName("算法策略-默认策略以 MINA 优先级为准并保留警告区")
+    fun testDefaultPolicyUsesMinaPriorityAndCompatibilityWarnings() {
         val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.KeyExchange)
         val policy = catalog.defaultPolicy()
 
@@ -24,8 +37,12 @@ class SshAlgorithmsTest {
         assertEquals(catalog.available.toSet(), (policy.normal + policy.warn + policy.disabled).toSet())
     }
 
+    /**
+     * 验证策略规范化会保留已保存列表中的失效算法，并将当前运行时新增的算法默认放入禁用区。
+     */
     @Test
-    fun `new algorithms are added to disabled while missing algorithms are preserved`() {
+    @DisplayName("算法策略-规范化保留历史未知算法并将新增算法放入禁用区")
+    fun testPolicyNormalizationPreservesMissingAndDisablesNewAlgorithms() {
         val policy = SshAlgorithmPolicy(
             normal = listOf("removed-algorithm"),
             warn = listOf("warning-algorithm"),
@@ -38,20 +55,34 @@ class SshAlgorithmsTest {
         assertEquals(listOf("new-algorithm"), normalized.disabled)
     }
 
+    /**
+     * 验证移除旧版迁移后，仅含旧逗号分隔键而无 `sshAlgorithmsCustomized=true` 标记的配置仍判定为未自定义，
+     * 返回实时默认策略并保留兼容警告区。
+     */
     @Test
-    fun `legacy reordered list migrates to enabled custom policy`() {
+    @DisplayName("算法策略-忽略旧版逗号配置并保持未自定义默认策略")
+    fun testLegacyCommaOrderIgnoredAndFallsBackToDefaults() {
         val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.Cipher)
         val reordered = catalog.minaDefaults.reversed()
-        val extras = mapOf(SshAlgorithmCategory.Cipher.legacyOrderKey to reordered.joinToString(","))
+        val extras = mapOf("sshCipherAlgorithms" to reordered.joinToString(","))
 
-        assertTrue(SshAlgorithms.isCustomized(extras))
+        assertFalse(SshAlgorithms.isCustomized(extras))
         val policy = SshAlgorithms.policy(SshAlgorithmCategory.Cipher, extras)
-        assertEquals(reordered, policy.normal)
-        assertTrue(policy.warn.isEmpty())
+        assertEquals(catalog.defaultPolicy(), policy)
+
+        val hostKeyCatalog = SshAlgorithms.catalog(SshAlgorithmCategory.HostKey)
+        val legacyHostKeyDefaults = hostKeyCatalog.defaultPolicy().enabled().filter { it != "ssh-mldsa44-ed25519" }
+        val legacyHostExtras = mapOf("sshHostKeyAlgorithms" to legacyHostKeyDefaults.joinToString(","))
+        assertFalse(SshAlgorithms.isCustomized(legacyHostExtras))
+        assertEquals(hostKeyCatalog.defaultPolicy(), SshAlgorithms.policy(SshAlgorithmCategory.HostKey, legacyHostExtras))
     }
 
+    /**
+     * 验证开启算法自定义后，`SshClients.openClient` 只装配正常区和警告区中的已启用算法，并严格保持配置顺序。
+     */
     @Test
-    fun `client applies only enabled algorithms in configured priority`() {
+    @DisplayName("算法策略-客户端仅装配已启用算法并保持配置顺序")
+    fun testClientAppliesEnabledAlgorithmsInConfiguredOrder() {
         val category = SshAlgorithmCategory.Cipher
         val catalog = SshAlgorithms.catalog(category)
         val first = catalog.available.last()
@@ -76,8 +107,12 @@ class SshAlgorithmsTest {
         }
     }
 
+    /**
+     * 验证关闭算法自定义时，客户端回退使用 Apache MINA SSHD 的默认加密算法工厂列表。
+     */
     @Test
-    fun `customization off delegates to MINA defaults`() {
+    @DisplayName("算法策略-关闭自定义时客户端回退至 MINA 默认加密算法")
+    fun testDisabledCustomizationUsesMinaDefaultCiphers() {
         val client = SshClients.openClient(host(mapOf(SshAlgorithms.CUSTOMIZED_KEY to "false")))
         try {
             assertEquals(
@@ -89,8 +124,12 @@ class SshAlgorithmsTest {
         }
     }
 
+    /**
+     * 验证双向协商结果同时命中警告区同一加密算法时，`negotiatedWarnings` 去重后只报告一条警告。
+     */
     @Test
-    fun `negotiated warning is reported once for both directions`() {
+    @DisplayName("算法策略-双向协商同一警告算法仅产生单条告警")
+    fun testNegotiatedWarningDeduplicatedAcrossDirections() {
         val category = SshAlgorithmCategory.Cipher
         val warned = SshAlgorithms.catalog(category).available.first()
         val extras = mapOf(
@@ -108,13 +147,12 @@ class SshAlgorithmsTest {
         assertEquals(listOf(SshAlgorithmWarning(category, warned)), warnings)
     }
 
+    /**
+     * 验证 BouncyCastle 已注册且后量子密钥交换算法（ML-KEM 与 NTRU Prime）均已纳入默认目录。
+     */
     @Test
-    fun `invalid saved version falls back to automatic`() {
-        assertEquals(SshVersion.Auto, SshAlgorithms.version(mapOf(SshAlgorithms.VERSION_KEY to "future-version")))
-    }
-
-    @Test
-    fun `bouncycastle is registered and post-quantum KEX algorithms are available`() {
+    @DisplayName("算法策略-注册 BouncyCastle 并启用后量子密钥交换算法")
+    fun testBouncyCastleAndPostQuantumKexAlgorithmsAvailable() {
         assertTrue(SecurityUtils.isBouncyCastleRegistered())
 
         val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.KeyExchange)
@@ -124,8 +162,12 @@ class SshAlgorithmsTest {
         assertTrue("sntrup761x25519-sha512@openssh.com" in catalog.minaDefaults)
     }
 
+    /**
+     * 验证未启用自定义时，即便 `extras` 中残留旧版默认快照也会被忽略并直接展示实时默认策略。
+     */
     @Test
-    fun `uncustomized stale snapshot shows live defaults and is discarded from saved overrides`() {
+    @DisplayName("算法策略-未自定义时忽略陈旧快照并采用实时默认策略")
+    fun testUncustomizedStaleSnapshotUsesLiveDefaults() {
         val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.KeyExchange)
         val defaultPolicy = catalog.defaultPolicy()
         val preBcNormal = defaultPolicy.normal.filterNot { it.startsWith("mlkem") || it.startsWith("sntrup761") }
@@ -143,8 +185,12 @@ class SshAlgorithmsTest {
         assertTrue(SshAlgorithms.savedCustomPolicies(extras).isEmpty())
     }
 
+    /**
+     * 验证临时关闭自定义开关时，解析时使用默认策略，但用户真正修改过的重排/提权覆盖项仍保存在 `savedCustomPolicies`。
+     */
     @Test
-    fun `disabled customization still preserves genuine custom policy overrides`() {
+    @DisplayName("算法策略-关闭自定义开关时保留用户显式修改的算法覆盖")
+    fun testDisabledCustomizationPreservesGenuineUserOverrides() {
         val cipherCatalog = SshAlgorithms.catalog(SshAlgorithmCategory.Cipher)
         val reorderedCipher = cipherCatalog.defaultPolicy().copy(normal = cipherCatalog.minaDefaults.reversed())
         val kexCatalog = SshAlgorithms.catalog(SshAlgorithmCategory.KeyExchange)
@@ -173,8 +219,12 @@ class SshAlgorithmsTest {
         assertEquals(promotedKex.normalized(kexCatalog.available), saved[SshAlgorithmCategory.KeyExchange])
     }
 
+    /**
+     * 验证已自定义旧版密钥交换策略的主机在升级规范化后，新引入的后量子算法保持在 `disabled` 中不静默开启。
+     */
     @Test
-    fun `customized pre-BC policy keeps newly added post-quantum algorithms disabled`() {
+    @DisplayName("算法策略-已自定义旧 KEX 策略升级后保持后量子算法禁用")
+    fun testCustomizedLegacyKexPolicyKeepsPostQuantumDisabled() {
         val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.KeyExchange)
         val defaultPolicy = catalog.defaultPolicy()
         val preBcNormal = defaultPolicy.normal.filterNot { it.startsWith("mlkem") || it.startsWith("sntrup761") }
@@ -191,8 +241,12 @@ class SshAlgorithmsTest {
         assertFalse("mlkem768x25519-sha256" in resolved.enabled())
     }
 
+    /**
+     * 验证 `filterCustomPolicies` 会保留被显式禁用了默认算法的分类，并过滤掉未改动的默认策略。
+     */
     @Test
-    fun `filterCustomPolicies retains disabled defaults and drops untouched defaults`() {
+    @DisplayName("算法策略-过滤自定义策略时保留被禁用的默认项并剔除未改动项")
+    fun testFilterCustomPoliciesRetainsDisabledDefaultsAndDropsUntouched() {
         val kexCatalog = SshAlgorithms.catalog(SshAlgorithmCategory.KeyExchange)
         val defaultPolicy = kexCatalog.defaultPolicy()
         val withDisabledDefault = defaultPolicy.copy(
@@ -209,8 +263,12 @@ class SshAlgorithmsTest {
         assertEquals(setOf(SshAlgorithmCategory.KeyExchange), filtered.keys)
     }
 
+    /**
+     * 验证三层继承规则：未自定义的主机继承全局算法、警告和 DH group1 开关，主机自定义后按分类覆盖全局配置，切回默认策略时亦能保留与全局的差异。
+     */
     @Test
-    fun `three layer inheritance applies global settings when host is uncustomized and lets host override`() {
+    @DisplayName("算法策略-三层继承优先应用全局配置并允许主机按分类覆盖")
+    fun testThreeLayerInheritanceGlobalAndHostOverride() {
         val cipherCatalog = SshAlgorithms.catalog(SshAlgorithmCategory.Cipher)
         val firstCipher = cipherCatalog.available.last()
         val globalCipherPolicy = SshAlgorithmPolicy(
@@ -279,74 +337,115 @@ class SshAlgorithmsTest {
         assertEquals(setOf(SshAlgorithmCategory.Cipher), retainedResetToMina.keys)
     }
 
+    /**
+     * 验证 `ssh-mldsa44-ed25519` 已纳入主机密钥默认目录、不触发兼容告警，且优先级排在所有证书之后、`ssh-ed25519` 之前。
+     */
     @Test
-    fun `algorithm order panel blocks moving the last available enabled algorithm into disabled`() {
-        val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.Compression)
-        val first = catalog.available.first()
-        val second = catalog.available.drop(1).first()
-        val panel = AlgorithmOrderPanel(catalog)
-        panel.setCustomizationEnabled(true)
+    @DisplayName("算法策略-ssh-mldsa44-ed25519 默认启用且位于证书之后与普通密钥首位")
+    fun testMlDsa44Ed25519DefaultHostKeyCatalogPriority() {
+        val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.HostKey)
+        assertTrue("ssh-mldsa44-ed25519" in catalog.available)
+        assertTrue("ssh-mldsa44-ed25519" in catalog.minaDefaults)
+        assertFalse("ssh-mldsa44-ed25519" in catalog.compatibilityWarnings)
 
-        panel.setPolicy(
-            SshAlgorithmPolicy(
-                warn = listOf(first),
-                disabled = catalog.available.filter { it != first },
-            )
-        )
-        val onlyAlgIndex = panel.indexOfAlgorithm(first)
-        val disabledMarkerIndex = panel.indexOfDisabledMarker()
-        assertFalse(panel.canMoveForTest(onlyAlgIndex, disabledMarkerIndex))
-        assertFalse(panel.canMoveForTest(disabledMarkerIndex, onlyAlgIndex))
-
-        panel.setPolicy(
-            SshAlgorithmPolicy(
-                normal = listOf(first),
-                warn = listOf(second),
-                disabled = catalog.available.filter { it != first && it != second },
-            )
-        )
-        val secondIndex = panel.indexOfAlgorithm(second)
-        val twoDisabledIndex = panel.indexOfDisabledMarker()
-        assertTrue(panel.canMoveForTest(secondIndex, twoDisabledIndex))
+        val mldsaIndex = catalog.minaDefaults.indexOf("ssh-mldsa44-ed25519")
+        val lastCertIndex = catalog.minaDefaults.indexOfLast { it.endsWith("-cert-v01@openssh.com") }
+        val ed25519Index = catalog.minaDefaults.indexOf("ssh-ed25519")
+        assertTrue(mldsaIndex > lastCertIndex)
+        assertTrue(mldsaIndex < ed25519Index)
     }
 
+    /**
+     * 验证未开启算法自定义时，`SshClients.openClient` 会默认将 `ssh-mldsa44-ed25519` 注入客户端 `signatureFactories`。
+     */
     @Test
-    fun `new ssh settings i18n keys exist across all bundles`() {
-        val keys = listOf(
-            "termora.new-host.ssh.customized-description-global",
-            "termora.new-host.ssh.restore-upper-defaults",
-            "termora.new-host.ssh.agent-default-with-value",
-            "termora.new-host.ssh.agent-default-system",
-            "termora.settings.ssh.agent-default",
-            "termora.settings.ssh.agent-system-default",
-            "termora.settings.ssh.agent-description",
-            "termora.settings.ssh.algorithms-customized",
-            "termora.settings.ssh.algorithms-customized-description",
-        )
-        val bundlePaths = listOf(
-            "i18n/messages.properties",
-            "i18n/messages_zh_CN.properties",
-            "i18n/messages_zh_TW.properties",
-            "i18n/messages_de_DE.properties",
-            "i18n/messages_pt_BR.properties",
-            "i18n/messages_ru_RU.properties",
+    @DisplayName("算法策略-未自定义算法时客户端默认注入 ssh-mldsa44-ed25519")
+    fun testUncustomizedClientIncludesMlDsa44Ed25519() {
+        val client = SshClients.openClient(host(mapOf(SshAlgorithms.CUSTOMIZED_KEY to "false")))
+        try {
+            assertTrue("ssh-mldsa44-ed25519" in client.signatureFactories.map { it.name })
+        } finally {
+            client.close()
+        }
+    }
+
+    /**
+     * 验证已自定义过旧版主机密钥策略的主机在 `SshAlgorithms.policy` 规范化后，会把新加入的 `ssh-mldsa44-ed25519` 放入 `disabled` 而不会静默启用。
+     */
+    @Test
+    @DisplayName("算法策略-已自定义旧主机密钥策略升级后保持新增 ssh-mldsa44-ed25519 禁用")
+    fun testCustomizedLegacyHostKeyPolicyKeepsMlDsa44Ed25519Disabled() {
+        val catalog = SshAlgorithms.catalog(SshAlgorithmCategory.HostKey)
+        val defaultPolicy = catalog.defaultPolicy()
+        val legacyNormal = defaultPolicy.normal.filterNot { it == "ssh-mldsa44-ed25519" }
+        val extras = mapOf(
+            SshAlgorithms.CUSTOMIZED_KEY to "true",
+            SshAlgorithmCategory.HostKey.policyKey to SshAlgorithms.encodePolicy(
+                SshAlgorithmPolicy(normal = legacyNormal, warn = defaultPolicy.warn)
+            ),
         )
 
-        val classLoader = Thread.currentThread().contextClassLoader
-        for (path in bundlePaths) {
-            val properties = Properties()
-            val stream = assertNotNull(classLoader.getResourceAsStream(path), "Missing resource $path")
-            stream.use { input ->
-                InputStreamReader(input, StandardCharsets.UTF_8).use { reader ->
-                    properties.load(reader)
-                }
-            }
-            for (key in keys) {
-                val value = properties.getProperty(key)
-                assertNotNull(value, "Missing key $key in $path")
-                assertTrue(value.isNotBlank(), "Blank key $key in $path")
-            }
+        val resolved = SshAlgorithms.policy(SshAlgorithmCategory.HostKey, extras)
+        assertTrue("ssh-mldsa44-ed25519" in resolved.disabled)
+        assertFalse("ssh-mldsa44-ed25519" in resolved.enabled())
+    }
+
+    /**
+     * 验证 `pubKeyAuthFactories` 允许现代签名算法（含 `ssh-mldsa44-ed25519` 及证书/`sk-*` 变体）优先于 `ssh-rsa` 系列，
+     * 并严格排除 `ssh-dss` 与 `ssh-dss-cert-v01@openssh.com`。
+     */
+    @Test
+    @DisplayName("算法策略-客户端公钥认证工厂按现代算法优先且排除 ssh-dss")
+    fun testPubKeyAuthFactoriesOrderAndExcludeDss() {
+        val factoryNames = SshAlgorithms.pubKeyAuthFactories().map { it.name }
+        val expectedModern = listOf(
+            "ssh-mldsa44-ed25519",
+            "ssh-ed25519",
+            "ssh-ed25519-cert-v01@openssh.com",
+            "sk-ssh-ed25519@openssh.com",
+            "ecdsa-sha2-nistp256",
+            "ecdsa-sha2-nistp256-cert-v01@openssh.com",
+            "ecdsa-sha2-nistp384",
+            "ecdsa-sha2-nistp384-cert-v01@openssh.com",
+            "ecdsa-sha2-nistp521",
+            "ecdsa-sha2-nistp521-cert-v01@openssh.com",
+            "sk-ecdsa-sha2-nistp256@openssh.com",
+            "rsa-sha2-512",
+            "rsa-sha2-512-cert-v01@openssh.com",
+            "rsa-sha2-256",
+            "rsa-sha2-256-cert-v01@openssh.com",
+        )
+        for (algorithm in expectedModern) {
+            assertTrue(algorithm in factoryNames, "Expected $algorithm in $factoryNames")
         }
+        assertTrue(factoryNames.indexOf("ssh-mldsa44-ed25519") < factoryNames.indexOf("ssh-ed25519"))
+        assertTrue(factoryNames.indexOf("rsa-sha2-512") < factoryNames.indexOf("rsa-sha2-256"))
+        assertTrue(factoryNames.indexOf("rsa-sha2-256") < factoryNames.indexOf("ssh-rsa"))
+        assertTrue("ssh-rsa" in factoryNames)
+        assertTrue("ssh-rsa-cert-v01@openssh.com" in factoryNames)
+        assertFalse("ssh-dss" in factoryNames)
+        assertFalse("ssh-dss-cert-v01@openssh.com" in factoryNames)
+        assertEquals(
+            SshAlgorithmCategory.entries.mapTo(mutableSetOf()) { it.policyKey } + SshAlgorithms.CUSTOMIZED_KEY,
+            SshAlgorithms.managedExtraKeys(),
+        )
+    }
+
+    /**
+     * 验证 `isPubKeyAuthWarningAlgorithm` 仅命中 `ssh-rsa` 与 `ssh-rsa-cert-v01@openssh.com`。
+     */
+    @Test
+    @DisplayName("算法策略-公钥认证警告算法判定仅命中 ssh-rsa 系列")
+    fun testIsPubKeyAuthWarningAlgorithm() {
+        assertTrue(SshAlgorithms.isPubKeyAuthWarningAlgorithm("ssh-rsa"))
+        assertTrue(SshAlgorithms.isPubKeyAuthWarningAlgorithm("ssh-rsa-cert-v01@openssh.com"))
+        assertTrue(SshAlgorithms.isPubKeyAuthWarningAlgorithm("SSH-RSA"))
+
+        assertFalse(SshAlgorithms.isPubKeyAuthWarningAlgorithm("ssh-mldsa44-ed25519"))
+        assertFalse(SshAlgorithms.isPubKeyAuthWarningAlgorithm("rsa-sha2-512"))
+        assertFalse(SshAlgorithms.isPubKeyAuthWarningAlgorithm("rsa-sha2-256"))
+        assertFalse(SshAlgorithms.isPubKeyAuthWarningAlgorithm("ssh-ed25519"))
+        assertFalse(SshAlgorithms.isPubKeyAuthWarningAlgorithm("ssh-dss"))
     }
 
     private fun defaultPoliciesExcept(excluded: SshAlgorithmCategory): Map<String, String> {

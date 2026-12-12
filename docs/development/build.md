@@ -14,6 +14,7 @@
 
 - 本分支已移除上游 `plugins/LICENSE` 约束的 14 个内置插件源码，打包脚本当前仅构建主程序；`plugins/` 目录保留用于后续自研插件（见 [`plugins/README.md`](../../plugins/README.md)），产物输出到 `build/plugins/` 且非空时 `jpackage` 会自动纳入打包。
 - 主程序 JAR 输出到 `build/main-jar/`，`copy-dependencies` 通过 `from(tasks.jar)` 将其与运行依赖复制到打包输入目录 `build/libs/`，避免任务输出目录混用引发隐式依赖冲突。
+- `copy-dependencies` 按 `sshd-common-*.jar` 前缀/后缀匹配运行时依赖并自动剔除已被 `src/main/java/org/apache/sshd/` 覆盖的 `Buffer`、`BufferPublicKeyParser`、`KeyUtils` 及其 `$*.class` 内部类（缺少任一主类立即构建失败），避免与主程序 JAR 类重复。
 - `build.gradle.kts` 的 `packOnWindows` 已注释掉 Inno Setup（`iscc`）EXE 安装包生成步骤，当前本地打包只产出便携版 ZIP。
 
 仅验证主程序和运行时，可执行：
@@ -70,4 +71,4 @@ python3 scripts/validate-commit-msg.py <commit-msg-file>
 ```
 
 - Windows 上将 `./gradlew` 替换为 `.\gradlew.bat`。
-- `SSHDTest` 已改为由 Testcontainers 基于 `src/test/resources/sshd` 自动构建 Dockerfile 镜像，运行测试前无需提前手工构建本地 `sshd` 镜像（仍需可用的容器运行时）。
+- `SSHDFactory` 已替代旧 `SSHDTest` 基类，会自动扫描 `src/test/resources/sshd/{name}/Dockerfile`（当前包含 `alpine-openssh-9.6` 与 `alpine-openssh-10.6`，各目录独立包含自己的 `Dockerfile` 与 `entrypoint.sh`），基于 Testcontainers 构建并缓存镜像，供 `SFTPIntegrationTest`、`SshSystemMonitorIntegrationTest` 与 `OpenSshCompatibilityIntegrationTest` 通过 `@TestFactory` 动态覆盖全目录环境；运行测试前无需提前手工构建本地 `sshd` 镜像（仍需可用的容器运行时）。

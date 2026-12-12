@@ -12,7 +12,6 @@
 
 | 配置项 | 可选内容与说明 |
 | --- | --- |
-| SSH 版本 | `Auto`（自动）、`V1`（强制 SSH-1）、`V2`（强制 SSH-2）。Apache MINA SSHD 仅支持 SSH-2，保存校验与客户端创建会拒绝 `V1` |
 | SSH Agent 端点 | 首位固定为「默认值（当前上级生效值）」，解析优先级 `主机显式配置 > 设置-SSH 默认值 > macOS config/ssh-agent.sock > 系统默认`；跨平台打开不兼容值时回落到默认值，仅修改其他字段保存时保留原值 |
 | 五类算法列表 | 密钥交换（KEX）、主机密钥、加密（Cipher）、MAC、压缩（Compression） |
 | 自定义开关 | 三层优先级 `SSH 连接 > 设置-SSH > MINA 默认`；关闭时灰显实时展示上级生效策略并保留本机自定义，开启时支持一键恢复为上级默认策略 |
@@ -29,8 +28,28 @@
 
 ### 推荐策略与警告确认
 
-- **恢复推荐策略**：运行时根据当前 MINA 能力动态构造：当前 MINA 默认算法按原始顺序放入 `normal`；旧版本兼容算法（如环境支持的 `diffie-hellman-group1-sha1`、`diffie-hellman-group14-sha1`、`diffie-hellman-group-exchange-sha1`，非默认主机密钥签名，以及 `zlib`/`zlib@openssh.com`）放入 `warn`；其余可用算法放入 `disabled`（`none` Cipher 不进入候选；`group1-sha1` 的 fallback 仅在自定义启用时打开）。
+- **恢复推荐策略**：运行时根据当前 MINA 能力动态构造：当前 MINA 默认算法（主机密钥默认列表还会将已支持的内置注册扩展如 `ssh-mldsa44-ed25519` 自动置于证书签名之后、普通主机密钥首位）按原始顺序放入 `normal`；旧版本兼容算法（如环境支持的 `diffie-hellman-group1-sha1`、`diffie-hellman-group14-sha1`、`diffie-hellman-group-exchange-sha1`，非默认主机密钥签名，以及 `zlib`/`zlib@openssh.com`）放入 `warn`；其余可用算法放入 `disabled`（`none` Cipher 不进入候选；`group1-sha1` 的 fallback 仅在自定义启用时打开）。
 - **认证前拦截**：初始 KEX 完成后、调用 `session.auth()` 前检查协商结果（Cipher、MAC、Compression 同时校验 C2S/S2C 并去重）。命中 `warn` 区即弹出汇总窗口让用户选择「仅本次继续」或「取消连接」（无法获取窗口 owner 时安全失败取消）；确认仅本次有效，不改写保存策略。
+
+### 客户端公钥认证策略（与主机密钥解耦）
+
+客户端发起 `publickey` 用户认证使用的签名算法策略独立于上述主机密钥（`HostKey`）策略，不新增配置分类，也不提供界面或持久化键；`SshAlgorithms.pubKeyAuthFactories()` 直接遍历 `allHostKeyFactories()`，排除禁用的 `ssh-dss` 系列并将 `ssh-rsa` 系列置后，其余已支持算法按优先顺序直接放行：
+
+| 处理方式 | 覆盖算法 | 行为说明 |
+| --- | --- | --- |
+| 直接放行 | 除 `ssh-dss` 与 `ssh-rsa` 系列外的所有已支持主机/认证签名算法（含 `ssh-mldsa44-ed25519` 等已注册扩展、`ssh-ed25519`、`ecdsa-sha2-nistp*`、`rsa-sha2-512`、`rsa-sha2-256`、`*-cert-v01@openssh.com`、`sk-*`） | 直接签发认证签名 |
+| 签名前确认 | `ssh-rsa`、`ssh-rsa-cert-v01@openssh.com` | 仅当服务端实际回复 `PK_OK`、即将调用私钥签名（`appendSignature`）且当前会话尚未确认该算法时，弹出 `SshAlgorithmWarningDialog.confirmPublicKeyAuth`（展示「公钥认证签名: `<algo>`」与独立签名风险提示）；未确认或 `owner == null` 时立即写入中断异常并关闭会话（不回退密码认证）；同一会话同算法确认一次后不重复弹窗 |
+| 禁用排除 | `ssh-dss`、`ssh-dss-cert-v01@openssh.com` | 不会加入 `PolicyUserAuthPublicKeyFactory` 的签名工厂列表 |
+
+由于两套策略解耦，即使主机在「主机密钥」策略中禁用了 `ssh-mldsa44-ed25519`，客户端仍可使用 `ssh-mldsa44-ed25519` 用户密钥完成公钥认证。
+
+### 后量子混合密钥（`ssh-mldsa44-ed25519`）
+
+基于内嵌 `bcprov-jdk18on:1.87` 实现兼容 OpenSSH 10.6 / `draft-ietf-sshm-composite-sigs` 的 ML-DSA-44 + Ed25519 混合后量子签名（公钥 1344 字节、私钥保存 64 字节双种子、签名 2484 字节，报告密钥位数为 `512`）：
+
+- **密钥管理与持久化**：密钥管理器（`KeyManagerPanel` 与非 UI 校验逻辑 `KeyPairImport.kt`）支持生成 `MLDSA44-ED25519` 密钥、导入 OpenSSH 10.6 明文与 bcrypt 口令加密私钥（`openssh-key-v1`，导入前经 `validateImportedKeyPair` 统一校验 RSA / Ed25519 / ECDSA / `MLDSA44-ED25519` 公私钥匹配，且按解析结果直接构造 `OhKeyPair`）、查看与编辑、ZIP 导出、`ssh-copy-id` 分发、`OhKeyPair` 持久化以及 `SFTPPtyTerminalTab` 临时私钥写入与默认 `HostKeyAlgorithms` 顺序对齐。
+- **SSH 协议与认证集成**：由 `ApplicationInitializr` 在启动期统一调用 `app.termora.ssh.SshExtensions.register()` 注册算法与编解码器，支持主机密钥协商、`known_hosts` 读写与 SHA-256 指纹 / `KeyRandomArt` 校验、客户端公钥认证、`SshAgentSigner` 公钥解析与本机 OpenSSH 10.6 `ssh-agent` 互操作；未自定义主机密钥策略的主机默认启用且优先级高于 `ssh-ed25519`，已启用自定义策略的旧配置在规范化时会把新增的 `ssh-mldsa44-ed25519` 追加到 `disabled` 而不会静默启用。
+- **支持边界**：当前支持裸公钥与私钥认证/主机密钥校验，证书变体（`ssh-mldsa44-ed25519-cert-v01@openssh.com`）暂未支持。
 
 ## 连接诊断与配置存储
 
@@ -56,23 +75,26 @@ SSH 终端右上角浮动工具栏在「系统信息」旁提供「连接信息�
 
 ### 持久化与 MINA 升级兼容
 
-配置存储在 `Host.options.extras`（`sshVersion`、`sshAlgorithmsCustomized` 与 `sshKeyExchangePolicy` / `sshHostKeyPolicy` / `sshCipherPolicy` / `sshMacPolicy` / `sshCompressionPolicy` 五个 version-1 JSON 策略键）：
+配置存储在 `Host.options.extras`（`sshAlgorithmsCustomized` 与 `sshKeyExchangePolicy` / `sshHostKeyPolicy` / `sshCipherPolicy` / `sshMacPolicy` / `sshCompressionPolicy` 五个 version-1 JSON 策略键）：
 
-- **实时默认与精简保存**：未启用自定义时，读取直接返回当前 MINA 实时默认列表（忽略历史自动保存的默认快照），保存时也仅持久化与当前默认存在实质差异的类别。
-- **旧版配置迁移**：旧版逗号分隔排序键在读取时自动迁移：若体现自定义则迁入 `normal`（未列出算法进 `disabled`），等价于旧版默认则保持跟随当前 MINA 默认。
+- **实时默认与精简保存**：未启用自定义时，仅在 `sshAlgorithmsCustomized=true` 生效后才读取保存的 JSON 策略，其余情况直接返回当前 MINA 实时默认列表（忽略历史自动保存的默认快照与未带自定义标记的旧版键），保存时也仅持久化与当前默认存在实质差异的类别。
 - **MINA 升级规范化**：重复项保留首次位置；已保存但当前不可用的算法保留原位并灰显提示；MINA 新增算法一律追加到 `disabled` 而不会静默启用。
 
-> 当前事件诊断与 `warn` 确认覆盖初始 KEX（不含会话建立后的 rekey）；同一 `SshClient` 的算法策略会应用到通过它建立的跳板机各跳。
+> 当前连接握手诊断与五类 KEX `warn` 确认覆盖初始 KEX（不含会话建立后的 rekey）；客户端公钥认证 `warn`（`ssh-rsa` / `ssh-rsa-cert-v01@openssh.com`）在私钥签名前按「会话 + 算法」触发一次；同一 `SshClient` 的算法策略会应用到通过它建立的跳板机各跳。
 
 ## 实现与测试
 
 | 文件 | 职责 |
 | --- | --- |
 | `SettingsOptionsPane.kt` / `SshSettingsOption.kt` / `SSHHostOptionsPane.kt` | 常规页统一 Debug 开关、「设置 → SSH」全局 SSH Agent 与默认算法、主机 SSH 编辑器与 `SshAlgorithmsEditorPanel` 复用 |
-| `SshAlgorithms.kt` / `SshAgentConfiguration.kt` / `SshAlgorithmWarningDialog.kt` | MINA 目录、三层算法/Agent 解析与回退、旧配置迁移、规范化与弱算法确认框 |
-| `SshClients.kt` / `SSHTerminalTab.kt` | 算法工厂注入、握手事件监听、失败根因捕获与阶段输出 |
+| `SshAlgorithms.kt` / `SshAgentConfiguration.kt` / `SshAlgorithmWarningDialog.kt` | MINA 目录、三层算法/Agent 解析与回退、客户端公钥认证策略（排除 `ssh-dss` 并前置现代算法）、规范化与两类场景各自独立的弱算法确认框 |
+| `SshExtensions.kt` / `mldsa/MlDsa44Ed25519.kt` / `src/main/java/org/apache/sshd/` | 启动统一扩展注册入口（`app.termora.ssh.SshExtensions`）、`app.termora.ssh.mldsa` 下的 `ssh-mldsa44-ed25519` 密码原语/OpenSSH 编解码/签名工厂，以及 `sshd-common` 3 个最小扩展补丁（`Buffer`、`BufferPublicKeyParser`、`KeyUtils`） |
+| `SshClients.kt` / `SshPublicKeyAuthentication.kt` / `SSHTerminalTab.kt` / `SFTPPtyTerminalTab.kt` | 算法工厂注入、默认主机密钥顺序对齐、`PolicyUserAuthPublicKeyFactory` 公钥认证策略与签名前弱算法拦截、握手事件监听、失败根因捕获与阶段输出 |
+| `KeyPairImport.kt` / `KeyManagerPanel.kt` / `OhKeyPair.kt` | 密钥对导入转换与公私钥一致性校验（含 Bouncy Castle 校验 ECDSA 曲线点）、密钥管理界面与 `OhKeyPair` 类型常量 |
+| `OpenSshCompatibilityIntegrationTest.kt` / `SSHDFactory.kt` / `src/test/resources/sshd/{name}/` | 由 `SSHDFactory` 自动发现 `src/test/resources/sshd/{name}/Dockerfile`（当前含 `alpine-openssh-9.6` / `alpine-openssh-10.6`），通过 `@TestFactory` 验证真实握手、`known_hosts`、双向公钥认证与向下兼容 |
 
 ```powershell
-.\gradlew.bat :test --tests app.termora.plugin.internal.ssh.SshAlgorithmsTest --tests app.termora.plugin.internal.ssh.SshAgentConfigurationTest --tests app.termora.plugin.internal.ssh.SshConnectionStatusTest --tests app.termora.I18nTest
-.\gradlew.bat :test --tests app.termora.SFTPTest
+.\gradlew.bat :test --tests app.termora.plugin.internal.ssh.SshAlgorithmsTest --tests app.termora.plugin.internal.ssh.SshClientsTest --tests app.termora.plugin.internal.ssh.SshAgentConfigurationTest --tests app.termora.plugin.internal.ssh.SshConnectionStatusTest --tests app.termora.I18nTest
+.\gradlew.bat :test --tests app.termora.ssh.mldsa.MlDsa44Ed25519Test --tests app.termora.keymgr.KeyImportValidationTest --tests app.termora.KeyUtilsTest --tests app.termora.masterpassword.SshAgentSignerTest
+.\gradlew.bat :test --tests app.termora.transfer.internal.sftp.SFTPIntegrationTest --tests app.termora.plugin.internal.ssh.SshSystemMonitorIntegrationTest --tests app.termora.plugin.internal.ssh.OpenSshCompatibilityIntegrationTest
 ```

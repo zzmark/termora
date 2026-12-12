@@ -24,7 +24,6 @@ internal class SshSettingsOption : JPanel(BorderLayout()), OptionsPane.Option {
     private val sshSettings get() = DatabaseManager.getInstance().ssh
     private val agentComboBox = OutlineComboBox<String>()
     private val algorithmsEditor = SshAlgorithmsEditorPanel(
-        showVersionSelector = false,
         customizedLabel = I18n.getString("termora.settings.ssh.algorithms-customized"),
         customizedDescription = I18n.getString("termora.settings.ssh.algorithms-customized-description"),
         basePolicyProvider = { SshAlgorithms.catalog(it).defaultPolicy() },

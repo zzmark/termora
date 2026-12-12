@@ -17,6 +17,7 @@ import org.apache.commons.lang3.StringUtils
 import org.apache.sshd.client.ClientBuilder
 import org.apache.sshd.client.SshClient
 import org.apache.sshd.client.auth.password.UserAuthPasswordFactory
+import org.apache.sshd.client.auth.pubkey.UserAuthPublicKeyFactory
 import org.apache.sshd.client.channel.ChannelShell
 import org.apache.sshd.client.channel.ClientChannelEvent
 import org.apache.sshd.client.config.hosts.HostConfigEntry
@@ -30,6 +31,7 @@ import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.client.session.ClientSessionImpl
 import org.apache.sshd.client.session.SessionFactory
 import org.apache.sshd.common.AttributeRepository
+import org.apache.sshd.common.NamedFactory
 import org.apache.sshd.common.SshException
 import org.apache.sshd.common.channel.ChannelFactory
 import org.apache.sshd.common.channel.PtyChannelConfiguration
@@ -44,10 +46,11 @@ import org.apache.sshd.common.io.IoConnectFuture
 import org.apache.sshd.common.io.IoConnector
 import org.apache.sshd.common.io.IoServiceEventListener
 import org.apache.sshd.common.io.IoSession
-import org.apache.sshd.common.keyprovider.KeyIdentityProvider
 import org.apache.sshd.common.kex.KexProposalOption
+import org.apache.sshd.common.keyprovider.KeyIdentityProvider
 import org.apache.sshd.common.session.Session
 import org.apache.sshd.common.session.SessionListener
+import org.apache.sshd.common.signature.Signature
 import org.apache.sshd.common.util.net.SshdSocketAddress
 import org.apache.sshd.core.CoreModuleProperties
 import org.apache.sshd.server.forward.AcceptAllForwardingFilter
@@ -421,13 +424,15 @@ object SshClients {
         }
         try {
             var endpoint: SshdSocketAddress? = null
+            var previousJumpHostName: String? = null
             jumpHosts.forEachIndexed { index, host ->
                 if (isCancelled()) throw CancellationException()
                 val client = openClient(host, owner, enableForwarding = true)
                 clients.add(client)
                 client.serverKeyVerifier = DialogServerKeyVerifier(owner, SshdSocketAddress(host.host, host.port))
                 val dialHost = endpoint?.let { host.copy(host = it.hostName, port = it.port) } ?: host
-                val session = doOpenSession(dialHost, client, middleware = index != 0)
+                val hop = connectionHopForIndex(index, jumpHosts.size, host, previousJumpHostName)
+                val session = doOpenSession(dialHost, client, middleware = index != 0, hop = hop)
                 if (isCancelled()) throw CancellationException()
                 val next = jumpHosts.getOrNull(index + 1)
                 val destination = next?.let { SshdSocketAddress(it.host, it.port) } ?: target
@@ -435,6 +440,7 @@ object SshClients {
                     SshdSocketAddress("127.0.0.1", 0),
                     destination,
                 )
+                previousJumpHostName = host.name.ifBlank { sshEndpointDisplay(host.host, host.port) }
             }
             return checkNotNull(endpoint) to cleanup
         } catch (e: Exception) {
@@ -568,6 +574,10 @@ object SshClients {
             throw SshException(I18n.getString("termora.ssh.connection.kex-failed"))
         }
 
+        val endpointDisplay = sshEndpointDisplay(
+            hop.targetHost.ifBlank { host.host },
+            hop.targetPort.takeIf { it > 0 } ?: host.port,
+        )
         @Suppress("UNCHECKED_CAST")
         val algorithmExtras = client.properties[ALGORITHM_EXTRAS] as? Map<String, String> ?: host.options.extras
         @Suppress("UNCHECKED_CAST")
@@ -583,10 +593,7 @@ object SshClients {
             val confirmed = SshAlgorithmWarningDialog.confirm(
                 owner,
                 host.name,
-                sshEndpointDisplay(
-                    hop.targetHost.ifBlank { host.host },
-                    hop.targetPort.takeIf { it > 0 } ?: host.port,
-                ),
+                endpointDisplay,
                 warnings,
             )
             if (!confirmed) {
@@ -601,6 +608,9 @@ object SshClients {
         } else if (host.authentication.type == AuthenticationType.PublicKey) {
             session.keyIdentityProvider = OhKeyPairKeyPairProvider(host.authentication.password)
         }
+
+        session.setAttribute(HOST_KEY, host)
+        session.setAttribute(PUBKEY_AUTH_ENDPOINT_KEY, endpointDisplay)
 
         try {
             progressListener.onProgress(ConnectionProgress(ConnectionStage.Authenticating, host, session, hop = hop))
@@ -620,7 +630,6 @@ object SshClients {
             )
         }
 
-        session.setAttribute(HOST_KEY, host)
         progressListener.onProgress(ConnectionProgress(ConnectionStage.Authenticated, host, session, hop = hop))
 
         return session
@@ -827,10 +836,6 @@ object SshClients {
         enableForwarding: Boolean = false,
         globalExtras: Map<String, String> = DatabaseManager.getInstanceOrNull()?.ssh?.algorithmExtras().orEmpty(),
     ): SshClient {
-        if (SshAlgorithms.version(host.options.extras) == SshVersion.V1) {
-            throw SshException(I18n.getString("termora.new-host.ssh.version-v1-unsupported"))
-        }
-
         val builder = ClientBuilder.builder()
         builder.globalRequestHandlers(listOf(KeepAliveHandler.INSTANCE))
             .factory { MyJGitSshClient() }
@@ -849,6 +854,8 @@ object SshClients {
             builder.cipherFactories(SshAlgorithms.cipherFactories(host.options.extras, globalExtras))
             builder.macFactories(SshAlgorithms.macFactories(host.options.extras, globalExtras))
             builder.compressionFactories(SshAlgorithms.compressionFactories(host.options.extras, globalExtras))
+        } else {
+            builder.signatureFactories(SshAlgorithms.defaultHostKeyFactories())
         }
 
         if (!enableForwarding && host.tunnelings.isEmpty() && host.options.jumpHosts.isEmpty()) {
@@ -865,6 +872,13 @@ object SshClients {
         builder.channelFactories(channelFactories)
 
         val sshClient = builder.build() as JGitSshClient
+        sshClient.userAuthFactories = (sshClient.userAuthFactories ?: SshClient.DEFAULT_USER_AUTH_FACTORIES).map { factory ->
+            if (factory.name == UserAuthPublicKeyFactory.NAME) {
+                PolicyUserAuthPublicKeyFactory(SshAlgorithms.pubKeyAuthFactories())
+            } else {
+                factory
+            }
+        }
         sshClient.properties[ALGORITHM_EXTRAS] = host.options.extras
         sshClient.properties[GLOBAL_ALGORITHM_EXTRAS] = globalExtras
         // https://github.com/TermoraDev/termora/issues/180
@@ -914,6 +928,29 @@ object SshClients {
         return sshClient
     }
 
+
+    internal fun createClientProxyConnector(
+        host: Host,
+        remoteAddress: InetSocketAddress,
+    ): AbstractClientProxyConnector? {
+        if (host.proxy.type == ProxyType.HTTP) {
+            return HttpClientConnector(
+                InetSocketAddress(host.proxy.host, host.proxy.port),
+                remoteAddress,
+                host.proxy.username.ifBlank { null },
+                if (host.proxy.password.isBlank()) null else host.proxy.password.toCharArray()
+            )
+        } else if (host.proxy.type == ProxyType.SOCKS5) {
+            val usePassword = host.proxy.authenticationType == AuthenticationType.Password
+            return SshSocks5ClientConnector(
+                proxyAddress = InetSocketAddress(host.proxy.host, host.proxy.port),
+                remoteAddress = InetSocketAddress.createUnresolved(remoteAddress.hostString, remoteAddress.port),
+                proxyUser = if (usePassword) host.proxy.username.ifBlank { null } else null,
+                proxyPassword = if (usePassword && host.proxy.password.isNotBlank()) host.proxy.password.toCharArray() else null,
+            )
+        }
+        return null
+    }
 
     private data class AskUserInfo(val username: String, val authentication: Authentication)
 
@@ -1094,6 +1131,11 @@ object SshClients {
             return object : SessionFactory(sshClient) {
                 override fun doCreateSession(ioSession: IoSession): ClientSessionImpl {
                     return object : JGitClientSession(sshClient, ioSession) {
+                        override fun preClose() {
+                            getAttribute(AUTH_ABORT_EXCEPTION)?.let { signalAuthFailure(it) }
+                            super.preClose()
+                        }
+
                         override fun sendKexInit(proposal: MutableMap<KexProposalOption, String>): ByteArray {
                             try {
                                 getAttribute(KEX_CLIENT_PROPOSAL_REPORTER)?.invoke(proposal.toMap())
@@ -1202,36 +1244,13 @@ object SshClients {
                 if (address.hostString == (SshdSocketAddress.LOCALHOST_IPV4)) return targetAddress
 
                 // 获取代理连接器
-                val clientProxyConnector = getClientProxyConnector(host, address) ?: return targetAddress
+                val clientProxyConnector = createClientProxyConnector(host, address) ?: return targetAddress
 
                 val id = randomUUID()
                 entry.setProperty(CLIENT_PROXY_CONNECTOR, id)
                 sshClient.clientProxyConnectors[id] = clientProxyConnector
 
                 return InetSocketAddress(host.proxy.host, host.proxy.port)
-            }
-
-            private fun getClientProxyConnector(
-                host: Host,
-                remoteAddress: InetSocketAddress
-            ): AbstractClientProxyConnector? {
-                if (host.proxy.type == ProxyType.HTTP) {
-                    return HttpClientConnector(
-                        InetSocketAddress(host.proxy.host, host.proxy.port),
-                        remoteAddress,
-                        host.proxy.username.ifBlank { null },
-                        if (host.proxy.password.isBlank()) null else host.proxy.password.toCharArray()
-                    )
-                } else if (host.proxy.type == ProxyType.SOCKS5) {
-                    val usePassword = host.proxy.authenticationType == AuthenticationType.Password
-                    return SshSocks5ClientConnector(
-                        proxyAddress = InetSocketAddress(host.proxy.host, host.proxy.port),
-                        remoteAddress = InetSocketAddress.createUnresolved(remoteAddress.hostString, remoteAddress.port),
-                        proxyUser = if (usePassword) host.proxy.username.ifBlank { null } else null,
-                        proxyPassword = if (usePassword && host.proxy.password.isNotBlank()) host.proxy.password.toCharArray() else null,
-                    )
-                }
-                return null
             }
 
         }

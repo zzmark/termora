@@ -2,7 +2,6 @@ package app.termora.plugin.internal.ssh
 
 import app.termora.Application
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import org.apache.sshd.client.ClientBuilder
 import org.apache.sshd.client.kex.DHGClient
 import org.apache.sshd.common.NamedFactory
@@ -19,21 +18,14 @@ import org.apache.sshd.common.mac.Mac
 import org.apache.sshd.common.signature.BuiltinSignatures
 import org.apache.sshd.common.signature.Signature
 
-internal enum class SshVersion {
-    Auto,
-    V1,
-    V2,
-}
-
 internal enum class SshAlgorithmCategory(
     val policyKey: String,
-    val legacyOrderKey: String,
 ) {
-    KeyExchange("sshKeyExchangePolicy", "sshKeyExchangeAlgorithms"),
-    HostKey("sshHostKeyPolicy", "sshHostKeyAlgorithms"),
-    Cipher("sshCipherPolicy", "sshCipherAlgorithms"),
-    Mac("sshMacPolicy", "sshMacAlgorithms"),
-    Compression("sshCompressionPolicy", "sshCompressionAlgorithms"),
+    KeyExchange("sshKeyExchangePolicy"),
+    HostKey("sshHostKeyPolicy"),
+    Cipher("sshCipherPolicy"),
+    Mac("sshMacPolicy"),
+    Compression("sshCompressionPolicy"),
 }
 
 @Serializable
@@ -84,29 +76,31 @@ internal data class SshAlgorithmWarning(
 )
 
 internal object SshAlgorithms {
-    const val VERSION_KEY = "sshVersion"
     const val CUSTOMIZED_KEY = "sshAlgorithmsCustomized"
+
+    @Suppress("DEPRECATION")
+    private val PUBKEY_AUTH_WARN_ALGORITHMS = listOf(
+        BuiltinSignatures.rsa.getName(),
+        BuiltinSignatures.rsa_cert.getName(),
+    )
+
+    @Suppress("DEPRECATION")
+    private val PUBKEY_AUTH_DISABLED_ALGORITHMS = setOf(
+        BuiltinSignatures.dsa.getName(),
+        BuiltinSignatures.dsa_cert.getName(),
+    )
+
+    private val MANAGED_EXTRA_KEYS =
+        SshAlgorithmCategory.entries.mapTo(mutableSetOf()) { it.policyKey } + CUSTOMIZED_KEY
 
     private val catalogs by lazy {
         SshAlgorithmCategory.entries.associateWith(::createCatalog)
     }
 
-    fun version(extras: Map<String, String>): SshVersion {
-        return runCatching { SshVersion.valueOf(extras[VERSION_KEY] ?: SshVersion.Auto.name) }
-            .getOrDefault(SshVersion.Auto)
-    }
+    fun managedExtraKeys(): Set<String> = MANAGED_EXTRA_KEYS
 
     fun isCustomized(extras: Map<String, String>): Boolean {
-        extras[CUSTOMIZED_KEY]?.toBooleanStrictOrNull()?.let { return it }
-
-        val savedOrders = SshAlgorithmCategory.entries.mapNotNull { category ->
-            extras[category.legacyOrderKey]?.let { category to parseOrder(it) }
-        }
-        if (savedOrders.isEmpty()) {
-            return false
-        }
-
-        return savedOrders.any { (category, saved) -> saved != legacyEffectiveOrder(category) }
+        return extras[CUSTOMIZED_KEY]?.toBooleanStrictOrNull() == true
     }
 
     fun isEffectivelyCustomized(
@@ -142,14 +136,6 @@ internal object SshAlgorithms {
 
         decodePolicy(extras[category.policyKey])?.let { decoded ->
             return decoded.normalized(catalog.available)
-        }
-
-        val legacyOrder = extras[category.legacyOrderKey]?.let(::parseOrder)
-        if (legacyOrder != null) {
-            return SshAlgorithmPolicy(
-                normal = legacyOrder,
-                disabled = catalog.available.filter { it !in legacyOrder },
-            ).normalized(catalog.available)
         }
 
         return fallback
@@ -240,6 +226,30 @@ internal object SshAlgorithms {
         )
     }
 
+    fun defaultHostKeyFactories(): List<NamedFactory<Signature>> {
+        val defaults = ClientBuilder.setUpDefaultSignatureFactories(true).toMutableList()
+        val defaultNames = defaults.mapTo(mutableSetOf()) { it.name }
+        val extensions = BuiltinSignatures.getRegisteredExtensions()
+            .filter { it.isSupported && it.name !in defaultNames }
+        if (extensions.isNotEmpty()) {
+            // 插在所有证书签名之后、普通主机密钥首位
+            val insertIndex = defaults.indexOfFirst { !it.name.endsWith("-cert-v01@openssh.com") }
+                .let { if (it >= 0) it else defaults.size }
+            defaults.addAll(insertIndex, extensions)
+        }
+        return defaults
+    }
+
+    fun pubKeyAuthFactories(): List<NamedFactory<Signature>> {
+        val supported = allHostKeyFactories().filterNot { it.name in PUBKEY_AUTH_DISABLED_ALGORITHMS }
+        val (warn, normal) = supported.partition { isPubKeyAuthWarningAlgorithm(it.name) }
+        return normal + warn
+    }
+
+    fun isPubKeyAuthWarningAlgorithm(algorithm: String): Boolean {
+        return PUBKEY_AUTH_WARN_ALGORITHMS.any { it.equals(algorithm, ignoreCase = true) }
+    }
+
     fun hostKeyFactories(
         extras: Map<String, String>,
         globalExtras: Map<String, String> = emptyMap(),
@@ -326,7 +336,7 @@ internal object SshAlgorithms {
             }
 
             SshAlgorithmCategory.HostKey -> {
-                val defaults = ClientBuilder.setUpDefaultSignatureFactories(true).map { it.name }
+                val defaults = defaultHostKeyFactories().map { it.name }
                 val available = mergeNames(defaults, allHostKeyFactories().map { it.name })
                 val compatibility = available.filter { it !in defaults }
                 SshAlgorithmCatalog(category, available, defaults, compatibility)
@@ -353,11 +363,6 @@ internal object SshAlgorithms {
         }
     }
 
-    private fun legacyEffectiveOrder(category: SshAlgorithmCategory): List<String> {
-        val catalog = catalog(category)
-        return mergeNames(catalog.minaDefaults, catalog.compatibilityWarnings)
-    }
-
     private fun allKeyExchangeFactories(): List<KeyExchangeFactory> {
         val factories = BuiltinDHFactories.entries.filter { it.isSupported }.map(ClientBuilder.DH2KEX::apply)
         return mergeFactories(ClientBuilder.setUpDefaultKeyExchanges(true), factories)
@@ -375,8 +380,9 @@ internal object SshAlgorithms {
 
     private fun allHostKeyFactories(): List<NamedFactory<Signature>> {
         return mergeFactories(
-            ClientBuilder.setUpDefaultSignatureFactories(true),
-            BuiltinSignatures.entries.filter { it.isSupported },
+            defaultHostKeyFactories(),
+            BuiltinSignatures.entries.filter { it.isSupported } +
+                    BuiltinSignatures.getRegisteredExtensions().filter { it.isSupported },
         )
     }
 
@@ -397,10 +403,6 @@ internal object SshAlgorithms {
             ClientBuilder.setUpDefaultCompressionFactories(true),
             BuiltinCompressions.entries.filter { it.isSupported },
         )
-    }
-
-    private fun parseOrder(order: String): List<String> {
-        return order.split(',').map(String::trim).filter(String::isNotEmpty).distinct()
     }
 
     private fun mergeNames(first: List<String>, second: List<String>): List<String> {

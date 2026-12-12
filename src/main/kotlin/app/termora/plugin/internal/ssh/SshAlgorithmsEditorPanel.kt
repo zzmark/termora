@@ -2,9 +2,6 @@ package app.termora.plugin.internal.ssh
 
 import app.termora.I18n
 import app.termora.Icons
-import app.termora.OptionsPane.Companion.FORM_MARGIN
-import com.formdev.flatlaf.FlatClientProperties
-import com.formdev.flatlaf.extras.components.FlatComboBox
 import com.jgoodies.forms.builder.FormBuilder
 import com.jgoodies.forms.layout.FormLayout
 import org.apache.commons.lang3.StringUtils
@@ -190,7 +187,6 @@ internal class AlgorithmOrderPanel(
 }
 
 internal class SshAlgorithmsEditorPanel(
-    private val showVersionSelector: Boolean,
     customizedLabel: String,
     customizedDescription: String,
     private val basePolicyProvider: (SshAlgorithmCategory) -> SshAlgorithmPolicy = {
@@ -200,7 +196,6 @@ internal class SshAlgorithmsEditorPanel(
     private val onChange: () -> Unit = {},
 ) : JPanel(BorderLayout()) {
 
-    private val versionComboBox = FlatComboBox<SshVersion>()
     private val customizedCheckBox = JCheckBox(customizedLabel)
     private val tabs = JTabbedPane()
     private val algorithmLists = SshAlgorithmCategory.entries.associateWith { category ->
@@ -216,48 +211,13 @@ internal class SshAlgorithmsEditorPanel(
     private var loading = false
 
     init {
-        versionComboBox.addItem(SshVersion.Auto)
-        versionComboBox.addItem(SshVersion.V1)
-        versionComboBox.addItem(SshVersion.V2)
-        versionComboBox.renderer = object : DefaultListCellRenderer() {
-            override fun getListCellRendererComponent(
-                list: JList<*>?,
-                value: Any?,
-                index: Int,
-                isSelected: Boolean,
-                cellHasFocus: Boolean,
-            ): Component {
-                val key = when (value) {
-                    SshVersion.V1 -> "termora.new-host.ssh.version-v1"
-                    SshVersion.V2 -> "termora.new-host.ssh.version-v2"
-                    else -> "termora.new-host.ssh.version-auto"
-                }
-                return super.getListCellRendererComponent(
-                    list,
-                    I18n.getString(key),
-                    index,
-                    isSelected,
-                    cellHasFocus,
-                )
-            }
-        }
-
         customizedCheckBox.toolTipText = customizedDescription
         customizedCheckBox.addActionListener { onCustomizedToggled() }
 
-        val topPanel = if (showVersionSelector) {
-            FormBuilder.create()
-                .layout(FormLayout("left:pref, $FORM_MARGIN, default:grow", "pref, $FORM_MARGIN, pref"))
-                .add("${I18n.getString("termora.new-host.ssh.version")}:").xy(1, 1)
-                .add(versionComboBox).xy(3, 1)
-                .add(customizedCheckBox).xyw(1, 3, 3)
-                .build()
-        } else {
-            FormBuilder.create()
-                .layout(FormLayout("default:grow", "pref"))
-                .add(customizedCheckBox).xy(1, 1)
-                .build()
-        }
+        val topPanel = FormBuilder.create()
+            .layout(FormLayout("default:grow", "pref"))
+            .add(customizedCheckBox).xy(1, 1)
+            .build()
 
         for (category in SshAlgorithmCategory.entries) {
             tabs.addTab(categoryTitle(category), algorithmLists.getValue(category))
@@ -273,9 +233,6 @@ internal class SshAlgorithmsEditorPanel(
         loading = true
         try {
             currentGlobalExtras = globalExtras
-            if (showVersionSelector) {
-                versionComboBox.selectedItem = SshAlgorithms.version(extras)
-            }
             savedCustomPolicies = SshAlgorithms.savedCustomPolicies(extras, globalExtras)
             for ((category, panel) in algorithmLists) {
                 panel.setPolicy(SshAlgorithms.policy(category, extras, globalExtras))
@@ -291,9 +248,6 @@ internal class SshAlgorithmsEditorPanel(
         val extras = mutableMapOf(
             SshAlgorithms.CUSTOMIZED_KEY to customizedCheckBox.isSelected.toString(),
         )
-        if (showVersionSelector) {
-            extras[SshAlgorithms.VERSION_KEY] = (versionComboBox.selectedItem as SshVersion).name
-        }
         val policiesToSave = if (customizedCheckBox.isSelected) {
             SshAlgorithms.filterCustomPolicies(
                 algorithmLists.mapValues { (_, panel) -> panel.getPolicy() },
@@ -309,22 +263,6 @@ internal class SshAlgorithmsEditorPanel(
     }
 
     fun validateConfiguration(owner: Window?, selectComponent: (JComponent) -> Unit): Boolean {
-        if (showVersionSelector) {
-            versionComboBox.putClientProperty(FlatClientProperties.OUTLINE, null)
-            if (versionComboBox.selectedItem == SshVersion.V1) {
-                selectComponent(versionComboBox)
-                versionComboBox.putClientProperty(FlatClientProperties.OUTLINE, FlatClientProperties.OUTLINE_ERROR)
-                versionComboBox.requestFocusInWindow()
-                JOptionPane.showMessageDialog(
-                    owner,
-                    I18n.getString("termora.new-host.ssh.version-v1-unsupported"),
-                    I18n.getString("termora.new-host.ssh"),
-                    JOptionPane.WARNING_MESSAGE,
-                )
-                return false
-            }
-        }
-
         if (!customizedCheckBox.isSelected) return true
         for ((category, panel) in algorithmLists) {
             if (SshAlgorithms.hasAvailableEnabledAlgorithms(category, panel.getPolicy())) continue

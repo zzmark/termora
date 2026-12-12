@@ -9,13 +9,31 @@ import javax.swing.*
 
 internal object SshAlgorithmWarningDialog {
     fun confirm(owner: Window?, hostName: String, address: String, warnings: List<SshAlgorithmWarning>): Boolean {
-        if (owner == null || warnings.isEmpty()) return false
+        if (warnings.isEmpty()) return false
+        val lines = warnings.map { "${categoryTitle(it.category)}: ${it.algorithm}" }
+        return confirmLines(owner, hostName, address, lines, "termora.ssh.warning.description")
+    }
+
+    fun confirmPublicKeyAuth(owner: Window?, hostName: String, address: String, algorithm: String): Boolean {
+        if (algorithm.isBlank()) return false
+        val line = "${I18n.getString("termora.ssh.warning.pubkey-auth")}: $algorithm"
+        return confirmLines(owner, hostName, address, listOf(line), "termora.ssh.warning.pubkey-auth-description")
+    }
+
+    private fun confirmLines(
+        owner: Window?,
+        hostName: String,
+        address: String,
+        lines: List<String>,
+        descriptionKey: String,
+    ): Boolean {
+        if (owner == null || lines.isEmpty()) return false
 
         val confirmed = AtomicBoolean(false)
         val showDialog = {
             val model = DefaultListModel<String>()
-            for (warning in warnings) {
-                model.addElement("${categoryTitle(warning.category)}: ${warning.algorithm}")
+            for (line in lines) {
+                model.addElement(line)
             }
 
             val list = JList(model)
@@ -31,7 +49,7 @@ internal object SshAlgorithmWarningDialog {
             panel.preferredSize = Dimension(520, 180)
             panel.add(header, BorderLayout.NORTH)
             panel.add(JScrollPane(list), BorderLayout.CENTER)
-            panel.add(JLabel(I18n.getString("termora.ssh.warning.description")), BorderLayout.SOUTH)
+            panel.add(JLabel(I18n.getString(descriptionKey)), BorderLayout.SOUTH)
 
             val options = arrayOf(
                 I18n.getString("termora.ssh.warning.continue-once"),

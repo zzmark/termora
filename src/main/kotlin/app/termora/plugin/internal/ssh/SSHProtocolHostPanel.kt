@@ -35,4 +35,8 @@ class SSHProtocolHostPanel(accountOwner: AccountOwner) : ProtocolHostPanel() {
     override fun validateFields(): Boolean {
         return pane.validateFields()
     }
+
+    override fun managedExtraKeys(): Set<String> {
+        return SshAlgorithms.managedExtraKeys()
+    }
 }

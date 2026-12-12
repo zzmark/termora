@@ -238,9 +238,11 @@ class NewHostDialogV2(
         var host = panel.getHost()
 
         if (editHost != null) {
-            val extras = mutableMapOf<String, String>()
-            extras.putAll(editHost.options.extras)
-            extras.putAll(host.options.extras)
+            val extras = mergeHostExtras(
+                existing = editHost.options.extras,
+                updated = host.options.extras,
+                managedKeys = panel.managedExtraKeys(),
+            )
 
             val tags = mutableListOf<String>()
             tags.addAll(editHost.options.tags)
@@ -266,4 +268,15 @@ class NewHostDialogV2(
         super.doOKAction()
     }
 
+}
+
+internal fun mergeHostExtras(
+    existing: Map<String, String>,
+    updated: Map<String, String>,
+    managedKeys: Set<String> = emptySet(),
+): Map<String, String> {
+    val extras = existing.toMutableMap()
+    extras.keys.removeAll(managedKeys)
+    extras.putAll(updated)
+    return extras
 }

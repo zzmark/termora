@@ -305,7 +305,6 @@ internal class SSHHostOptionsPane(private val accountOwner: AccountOwner) : Opti
         private var globalExtras: Map<String, String> =
             DatabaseManager.getInstanceOrNull()?.ssh?.algorithmExtras().orEmpty()
         private val editor = SshAlgorithmsEditorPanel(
-            showVersionSelector = true,
             customizedLabel = I18n.getString("termora.new-host.ssh.customized"),
             customizedDescription = I18n.getString("termora.new-host.ssh.customized-description-global"),
             basePolicyProvider = { SshAlgorithms.basePolicy(it, globalExtras) },

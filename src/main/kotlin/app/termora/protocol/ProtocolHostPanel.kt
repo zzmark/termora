@@ -28,6 +28,12 @@ abstract class ProtocolHostPanel : JPanel(BorderLayout()), Disposable {
     abstract fun validateFields(): Boolean
 
     /**
+     * 返回编辑已有主机时由当前面板全权管理的 `Host.options.extras` 键集合；
+     * 保存时这些键会被新值整体覆盖，避免面板因未输出默认值而残留旧策略。
+     */
+    open fun managedExtraKeys(): Set<String> = emptySet()
+
+    /**
      * 隐藏之前
      */
     open fun onBeforeHidden() {

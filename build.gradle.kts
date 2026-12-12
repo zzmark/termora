@@ -10,9 +10,13 @@ import org.jetbrains.kotlin.org.apache.commons.lang3.StringUtils
 import org.jetbrains.kotlin.org.apache.commons.lang3.time.DateFormatUtils
 import java.io.FileNotFoundException
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.*
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 plugins {
     java
@@ -435,6 +439,9 @@ tasks.register<Copy>("copy-dependencies") {
                     // @formatter:on
                 }
                 exec { commandLine("zip", "-d", file.absolutePath, "org/sqlite/native/*") }
+            } else if (file.name.startsWith("sshd-common-") && file.name.endsWith(".jar")) {
+                // src/main/java/org/apache/sshd 下有 3 个扩展补丁类，需从原始 jar 中剔除，避免类重复
+                stripPatchedSshdCommonClasses(file)
             } else if ("${flatlaf.name}-${flatlaf.version}" == file.nameWithoutExtension) {
                 val targetDir = FileUtils.getFile(dylib, flatlaf.name)
                 FileUtils.forceMkdir(targetDir)
@@ -670,6 +677,50 @@ tasks.register("check-license") {
     }
 }
 
+
+/**
+ * 剔除 sshd-common 中已被 `src/main/java/org/apache/sshd` 扩展补丁覆盖的类（Buffer / BufferPublicKeyParser / KeyUtils）。
+ * 使用纯 JDK zip API，3 个主类缺任何一个都会失败，防止升级 sshd 版本后补丁悄悄失效。
+ */
+fun stripPatchedSshdCommonClasses(jar: File) {
+    val patched = listOf(
+        "org/apache/sshd/common/util/buffer/Buffer",
+        "org/apache/sshd/common/util/buffer/keys/BufferPublicKeyParser",
+        "org/apache/sshd/common/config/keys/KeyUtils",
+    )
+    val removedMain = mutableSetOf<String>()
+    fun isPatched(name: String): Boolean {
+        for (base in patched) {
+            if (name == "${base}.class") {
+                removedMain.add(base)
+                return true
+            }
+            if (name.startsWith("${base}\$") && name.endsWith(".class")) return true
+        }
+        return false
+    }
+
+    val tmp = File(jar.parentFile, jar.name + ".tmp")
+    ZipFile(jar).use { zip ->
+        ZipOutputStream(tmp.outputStream().buffered()).use { out ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (isPatched(entry.name)) continue
+                out.putNextEntry(ZipEntry(entry.name).apply { time = entry.time })
+                if (!entry.isDirectory) {
+                    zip.getInputStream(entry).use { it.copyTo(out) }
+                }
+                out.closeEntry()
+            }
+        }
+    }
+    if (removedMain.size != patched.size) {
+        tmp.delete()
+        throw GradleException("sshd-common patched classes not found in ${jar.name}: ${patched - removedMain}")
+    }
+    Files.move(tmp.toPath(), jar.toPath(), StandardCopyOption.REPLACE_EXISTING)
+}
 
 /**
  * 创建 zip、msi

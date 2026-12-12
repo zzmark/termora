@@ -1,6 +1,7 @@
 package app.termora
 
 import app.termora.aot.AotCacheManager
+import app.termora.ssh.SshExtensions
 import app.termora.tlog.TerminalLogFiles
 import com.formdev.flatlaf.FlatSystemProperties
 import com.formdev.flatlaf.util.SystemInfo
@@ -37,6 +38,9 @@ class ApplicationInitializr {
         // 设置 tinylog
         setupTinylog()
         StartupProbe.mark(StartupProbe.LOGGING_READY)
+
+        // 注册扩展 SSH 密钥/签名算法（如 ssh-mldsa44-ed25519），需早于主密码解锁与任何 SSH 操作
+        SshExtensions.register()
 
         // AOT cache 必须在应用初始化之前选择 record/create/normal 模式
         if (StartupProbe.shouldSkipAot) {

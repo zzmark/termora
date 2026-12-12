@@ -6,10 +6,11 @@
 
 | 路径 | 职责说明 |
 | --- | --- |
-| `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板、内置协议与核心定制模块（SSH / RDP / `masterpassword` / `aot` / `tlog` / `split`） |
+| `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板、内置协议与核心定制模块（SSH / RDP / `ssh` 扩展注册与 `mldsa` / `masterpassword` / `aot` / `tlog` / `split`） |
+| `src/main/java/org/apache/sshd/` | `sshd-common:2.20.1` 的 3 个最小扩展补丁类（`Buffer`、`BufferPublicKeyParser`、`KeyUtils`），提供未知公钥编码、`registerParser`、`getKeyType` 精确匹配及密钥位数解析器扩展 |
 | `src/main/csharp/RdpActiveXHost.cs` | Windows 原生 MSTSC ActiveX 宿主源码（构建期由本机 `csc.exe` 编译打包） |
 | `src/main/resources/` | 图标资源、`scripts/system-status.sh` 与 `i18n/messages*.properties` |
-| `src/test/kotlin/`、`src/test/resources/` | JUnit 5 + Kotlin Test 单测及 Testcontainers Dockerfile（如 `sshd/`） |
+| `src/test/kotlin/`、`src/test/resources/` | JUnit 5 + Kotlin Test 单测、`SSHDFactory` 测试容器基础设施及 `sshd/{name}/Dockerfile` 目录化镜像定义 |
 | `plugins/` | 保留的自定义插件目录（已移除上游受限许可的 14 个内置插件），接入方式见 [`plugins/README.md`](plugins/README.md) |
 | `.githooks/` | 本地 Git Hook（`commit-msg` 校验 Conventional Commits 1.0.0 规范） |
 | `scripts/` | macOS 内置 FreeRDP 3.34.1 编译与打包脚本、源码补丁、许可文件，以及版本说明生成与提交校验脚本（`conventional_commits.py`、`validate-commit-msg.py`、`generate-release-notes.py`） |
@@ -32,9 +33,10 @@
 - **本地打包**：Windows 执行 `.\build.ps1`（仅产便携 ZIP）；macOS / Linux 执行 `./build.sh`。当前已移除上游受限许可插件，默认打包脚本仅构建主程序；若后续在 `plugins/` 添加自研插件并将产物输出至 `build/plugins/`，`:run` 与 `:jpackage` 会自动加载/打包。
 - **版本号约定**：根目录 [`VERSION`](VERSION) 采用 `yy.M.d-rHHmm` 格式（月日不补前导零、时间固定 4 位加 `r` 前缀，如 `26.12.9-r0311`）。
 - **JAR 输出隔离**：`tasks.jar` 输出到 `build/main-jar/`，再由 `copy-dependencies` 复制进 `build/libs/`；不要改回 `build/libs/`，避免与依赖复制任务的输出目录冲突。
+- **`sshd-common` 补丁剥离与升级校验**：`copy-dependencies` 通过 `file.name.startsWith("sshd-common-") && file.name.endsWith(".jar")` 匹配依赖 JAR 并自动剔除 `Buffer`、`BufferPublicKeyParser`、`KeyUtils` 及其 `$*.class` 内部类（缺少任一主类会立即报错），避免与主 JAR 类重复；升级 `sshd` 版本时须同步核对并更新或移除 `src/main/java/org/apache/sshd/` 下这 3 个补丁类。
 - **运行时重建**：`jlink` 要求输出目录不存在，重复生成前需先执行 `clean`。
 - **平台原生编译**：Windows `processResources` 依赖本机 .NET Framework 4.0 `csc.exe`，`packOnWindows` 已停用 `iscc`；macOS `:run` 与 `:copy-dependencies` 会自动触发 `:buildFreeRdpMacos`（需 Homebrew 依赖），签名流程仅处理 Mach-O 文件。
-- **测试前提**：`SSHDTest` / `SFTPTest` 通过 Testcontainers 自动从 `src/test/resources/sshd` 构建镜像（需可用容器运行时）；`ExitConfirmationTest` 依赖桌面环境，无头环境会自动跳过。
+- **测试前提**：`SFTPIntegrationTest` / `SshSystemMonitorIntegrationTest` / `OpenSshCompatibilityIntegrationTest` 通过 `SSHDFactory` 自动扫描 `src/test/resources/sshd/{name}/Dockerfile`（当前含 `alpine-openssh-9.6` / `alpine-openssh-10.6`），经 Testcontainers 动态生成并执行全目录用例（需可用容器运行时）；`ExitConfirmationTest` 依赖桌面环境，无头环境会自动跳过。
 - **依赖治理**：新增依赖须同步更新 `gradle/libs.versions.toml` 与 `THIRDPARTY`，并通过 `:check-license` 检查。
 
 ## 关键工程约束
@@ -46,6 +48,7 @@
   - 在 `NewHostDialogV2` 保存已有主机属性时必须更新 `updateDate`，便于同步机制识别变更。
   - macOS 保存 RDP 主机时须保留来自 Windows 的连接方式与隐藏重定向字段。
 - **AOT Cache 安全边界**：仅在可写便携布局（`AppLayout.Zip` / `AppLayout.TarGz`）改写主 `.cfg`；AppX、DEB、AppImage 和签名后的 macOS `.app` 必须跳过。
+- **SSH 扩展注册与公钥认证边界**：`app.termora.ssh.SshExtensions.register()` 仅允许在 `ApplicationInitializr` 与测试 setup（`@BeforeEach` / `@BeforeAll`）中调用，生产业务代码禁止隐式调用注册；客户端公钥认证策略独立于 `HostKey` 策略（内置禁用 `ssh-dss` 系列，对 `ssh-rsa` 系列在签名前弹出一次确认警告）。
 - **代码风格与国际化**：遵循 `kotlin.code.style=official`（4 空格缩进）及现有 Swing/协程写法，不擅自引入新格式化工具；新增或修改界面文案时至少同步补齐 `messages.properties`、`messages_zh_CN.properties`、`messages_zh_TW.properties`。
 
 ## 文档与提交约定

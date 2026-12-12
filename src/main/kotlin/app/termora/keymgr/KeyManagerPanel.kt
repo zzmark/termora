@@ -7,6 +7,7 @@ import app.termora.actions.AnAction
 import app.termora.actions.AnActionEvent
 import app.termora.database.OwnerType
 import app.termora.plugin.internal.ssh.SSHProtocolProvider
+import app.termora.ssh.mldsa.MlDsa44Ed25519
 import app.termora.tree.Filter
 import app.termora.tree.HostTreeNode
 import app.termora.tree.NewHostTreeDialog
@@ -303,11 +304,12 @@ class KeyManagerPanel(private val accountOwner: AccountOwner) : JPanel(BorderLay
             isModal = true
             title = I18n.getString("termora.keymgr.title")
 
-            typeComboBox.addItem("RSA")
-            typeComboBox.addItem("ED25519")
-            typeComboBox.addItem("ECDSA-SHA2-NISTP256")
-            typeComboBox.addItem("ECDSA-SHA2-NISTP384")
-            typeComboBox.addItem("ECDSA-SHA2-NISTP521")
+            typeComboBox.addItem(OhKeyPair.TYPE_RSA)
+            typeComboBox.addItem(OhKeyPair.TYPE_ED25519)
+            typeComboBox.addItem(OhKeyPair.TYPE_MLDSA44_ED25519)
+            typeComboBox.addItem(OhKeyPair.TYPE_ECDSA_SHA2_NISTP256)
+            typeComboBox.addItem(OhKeyPair.TYPE_ECDSA_SHA2_NISTP384)
+            typeComboBox.addItem(OhKeyPair.TYPE_ECDSA_SHA2_NISTP521)
 
             // 默认 RSA
             lengthComboBox.addItem(1024)
@@ -408,20 +410,22 @@ class KeyManagerPanel(private val accountOwner: AccountOwner) : JPanel(BorderLay
             typeComboBox.addItemListener {
                 if (it.stateChange == ItemEvent.SELECTED) {
                     lengthComboBox.removeAllItems()
-                    if (typeComboBox.selectedItem == "ED25519") {
+                    if (typeComboBox.selectedItem == OhKeyPair.TYPE_ED25519) {
                         lengthComboBox.addItem(256)
-                    } else if (typeComboBox.selectedItem == "RSA") {
+                    } else if (typeComboBox.selectedItem == OhKeyPair.TYPE_MLDSA44_ED25519) {
+                        lengthComboBox.addItem(MlDsa44Ed25519.KEY_SIZE_BITS)
+                    } else if (typeComboBox.selectedItem == OhKeyPair.TYPE_RSA) {
                         lengthComboBox.addItem(1024)
                         lengthComboBox.addItem(1024 * 2)
                         lengthComboBox.addItem(1024 * 3)
                         lengthComboBox.addItem(1024 * 4)
                         lengthComboBox.addItem(1024 * 8)
                         lengthComboBox.selectedItem = 1024 * 2
-                    } else if (typeComboBox.selectedItem == "ECDSA-SHA2-NISTP256") {
+                    } else if (typeComboBox.selectedItem == OhKeyPair.TYPE_ECDSA_SHA2_NISTP256) {
                         lengthComboBox.addItem(256)
-                    } else if (typeComboBox.selectedItem == "ECDSA-SHA2-NISTP384") {
+                    } else if (typeComboBox.selectedItem == OhKeyPair.TYPE_ECDSA_SHA2_NISTP384) {
                         lengthComboBox.addItem(384)
-                    } else if (typeComboBox.selectedItem == "ECDSA-SHA2-NISTP521") {
+                    } else if (typeComboBox.selectedItem == OhKeyPair.TYPE_ECDSA_SHA2_NISTP521) {
                         lengthComboBox.addItem(521)
                     }
                 }
@@ -442,10 +446,11 @@ class KeyManagerPanel(private val accountOwner: AccountOwner) : JPanel(BorderLay
 
         private fun genKeyPair(): KeyPair {
             val keyType = when (typeComboBox.selectedItem) {
-                "ED25519" -> KeyPairProvider.SSH_ED25519
-                "ECDSA-SHA2-NISTP256" -> KeyPairProvider.ECDSA_SHA2_NISTP256
-                "ECDSA-SHA2-NISTP384" -> KeyPairProvider.ECDSA_SHA2_NISTP384
-                "ECDSA-SHA2-NISTP521" -> KeyPairProvider.ECDSA_SHA2_NISTP521
+                OhKeyPair.TYPE_ED25519 -> KeyPairProvider.SSH_ED25519
+                OhKeyPair.TYPE_MLDSA44_ED25519 -> MlDsa44Ed25519.KEY_TYPE
+                OhKeyPair.TYPE_ECDSA_SHA2_NISTP256 -> KeyPairProvider.ECDSA_SHA2_NISTP256
+                OhKeyPair.TYPE_ECDSA_SHA2_NISTP384 -> KeyPairProvider.ECDSA_SHA2_NISTP384
+                OhKeyPair.TYPE_ECDSA_SHA2_NISTP521 -> KeyPairProvider.ECDSA_SHA2_NISTP521
                 else -> KeyPairProvider.SSH_RSA
             }
             return KeyUtils.generateKeyPair(keyType, lengthComboBox.selectedItem as Int)
@@ -512,6 +517,7 @@ class KeyManagerPanel(private val accountOwner: AccountOwner) : JPanel(BorderLay
         private val okAction = super.createOkAction()
         private val fileBtn = JButton(FlatFileViewFileIcon())
         private val textBtn = JButton(Icons.dbPrimitive)
+        private var lastAutoName = String()
 
         var ohKeyPair = OhKeyPair.empty
 
@@ -631,43 +637,24 @@ class KeyManagerPanel(private val accountOwner: AccountOwner) : JPanel(BorderLay
                 }
                 val keyPair = provider.loadKeys(null).firstOrNull()
                     ?: throw IllegalStateException("Failed to load the key file")
-                val keyType = KeyUtils.getKeyType(keyPair)
-                if (keyType != KeyPairProvider.SSH_RSA
-                    && keyType != KeyPairProvider.SSH_ED25519
-                    && keyType != KeyPairProvider.ECDSA_SHA2_NISTP256
-                    && keyType != KeyPairProvider.ECDSA_SHA2_NISTP384
-                    && keyType != KeyPairProvider.ECDSA_SHA2_NISTP521
-                ) {
-                    throw UnsupportedOperationException("Key type:${keyType}. Only RSA/ED25519/ECDSA keys are supported.")
-                }
 
-                nameTextField.text = StringUtils.defaultIfBlank(nameTextField.text, file.name)
+                val useFileName = nameTextField.text.isBlank() || nameTextField.text == lastAutoName
+                val importedName = if (useFileName) file.name else nameTextField.text
+                val imported = createImportedOhKeyPair(keyPair, importedName, remarkTextField.text)
+
+                nameTextField.text = importedName
+                lastAutoName = if (useFileName) file.name else String()
                 fileTextField.text = file.absolutePath
 
-                if (keyType == KeyPairProvider.SSH_RSA) {
-                    typeComboBox.addItem("RSA")
-                } else if (keyType == KeyPairProvider.SSH_ED25519) {
-                    typeComboBox.addItem("ED25519")
-                }else if (keyType == KeyPairProvider.ECDSA_SHA2_NISTP256) {
-                    typeComboBox.addItem("ECDSA-SHA2-NISTP256")
-                }else if (keyType == KeyPairProvider.ECDSA_SHA2_NISTP384) {
-                    typeComboBox.addItem("ECDSA-SHA2-NISTP384")
-                }else {
-                    typeComboBox.addItem("ECDSA-SHA2-NISTP521")
-                }
+                typeComboBox.removeAllItems()
+                typeComboBox.addItem(imported.type)
+                typeComboBox.selectedItem = imported.type
 
-                lengthComboBox.addItem(KeyUtils.getKeySize(keyPair.private))
+                lengthComboBox.removeAllItems()
+                lengthComboBox.addItem(imported.length)
+                lengthComboBox.selectedItem = imported.length
 
-                ohKeyPair = OhKeyPair(
-                    name = nameTextField.text,
-                    remark = remarkTextField.text,
-                    privateKey = Base64.encodeBase64String(keyPair.private.encoded),
-                    publicKey = Base64.encodeBase64String(keyPair.public.encoded),
-                    sort = System.currentTimeMillis(),
-                    type = typeComboBox.selectedItem as String,
-                    id = randomUUID(),
-                    length = lengthComboBox.selectedItem as Int,
-                )
+                ohKeyPair = imported
             } catch (e: Exception) {
                 OptionPane.showMessageDialog(
                     this,

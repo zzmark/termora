@@ -1,32 +1,198 @@
 package app.termora
 
 import org.apache.commons.lang3.LocaleUtils
-import java.io.BufferedOutputStream
-import java.nio.file.Files
-import java.nio.file.Paths
-import java.util.*
+import org.junit.jupiter.api.DisplayName
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
+import java.util.Properties
+import java.util.ResourceBundle
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class I18nTest {
 
+    private val allBundles = listOf(
+        "i18n/messages.properties",
+        "i18n/messages_zh_CN.properties",
+        "i18n/messages_zh_TW.properties",
+        "i18n/messages_de_DE.properties",
+        "i18n/messages_pt_BR.properties",
+        "i18n/messages_ru_RU.properties",
+    )
 
+    private val coreBundles = listOf(
+        "i18n/messages.properties",
+        "i18n/messages_zh_CN.properties",
+        "i18n/messages_zh_TW.properties",
+    )
+
+    /**
+     * 验证简体中文 `ResourceBundle` 能正确解析并读取基础确认词条。
+     */
     @Test
-    fun test_zh_CN() {
+    @DisplayName("国际化-加载简体中文词库读取确认词条")
+    fun testZhCnConfirmText() {
         val bundle = ResourceBundle.getBundle("i18n/messages", LocaleUtils.toLocale("zh_CN"))
-        assertEquals(bundle.getString("termora.confirm"), "确认")
+        assertEquals("确认", bundle.getString("termora.confirm"))
     }
 
-
+    /**
+     * 验证繁体中文 `ResourceBundle` 能正确解析并读取基础确认词条。
+     */
     @Test
-    fun test_zh_TW() {
+    @DisplayName("国际化-加载繁体中文词库读取确认词条")
+    fun testZhTwConfirmText() {
         val bundle = ResourceBundle.getBundle("i18n/messages", LocaleUtils.toLocale("zh_TW"))
-        assertEquals(bundle.getString("termora.confirm"), "確定")
+        assertEquals("確定", bundle.getString("termora.confirm"))
     }
 
+    /**
+     * 验证德语 `ResourceBundle` 能正确解析并读取语言设置词条。
+     */
     @Test
-    fun test_de_DE() {
+    @DisplayName("国际化-加载德语词库读取语言设置词条")
+    fun testDeDeLanguageText() {
         val bundle = ResourceBundle.getBundle("i18n/messages", LocaleUtils.toLocale("de_DE"))
-        assertEquals(bundle.getString("termora.settings.appearance.language"), "Sprache")
+        assertEquals("Sprache", bundle.getString("termora.settings.appearance.language"))
+    }
+
+    /**
+     * 直接读取全部 6 套 `.properties` 资源文件（不经过父级语言回落），校验 SSH 设置与 Agent 词条均已补齐且非空。
+     */
+    @Test
+    @DisplayName("国际化-SSH 设置与算法词条在全部语言包中完整存在")
+    fun testSshSettingsI18nKeysExistAcrossAllBundles() {
+        val keys = listOf(
+            "termora.new-host.ssh.customized-description-global",
+            "termora.new-host.ssh.restore-upper-defaults",
+            "termora.new-host.ssh.agent-default-with-value",
+            "termora.new-host.ssh.agent-default-system",
+            "termora.settings.ssh.agent-default",
+            "termora.settings.ssh.agent-system-default",
+            "termora.settings.ssh.agent-description",
+            "termora.settings.ssh.algorithms-customized",
+            "termora.settings.ssh.algorithms-customized-description",
+        )
+        assertKeysPresentInBundles(allBundles, keys)
+    }
+
+    /**
+     * 校验 SSH 连接阶段与代理状态日志文案在默认与繁简体核心语言包中完整存在。
+     */
+    @Test
+    @DisplayName("国际化-SSH 连接状态词条在默认与繁简体语言包中完整存在")
+    fun testSshConnectionStatusI18nKeysExistAcrossCoreBundles() {
+        val keys = listOf(
+            "termora.ssh.connection.jump-prefix",
+            "termora.ssh.connection.jump-prefix-indexed",
+            "termora.ssh.connection.jump-forwarding",
+            "termora.ssh.connection.proxy-active",
+            "termora.ssh.connection.proxy-none-direct",
+            "termora.ssh.connection.proxy-none-via-jump",
+            "termora.ssh.connection.proxy-bypassed-by-jump",
+            "termora.ssh.connection.proxy-bypassed-loopback",
+        )
+        assertKeysPresentInBundles(coreBundles, keys)
+    }
+
+    /**
+     * 校验 SSH 弱算法确认框（含公钥认证签名）词条在全部 6 套语言包中完整存在。
+     */
+    @Test
+    @DisplayName("国际化-SSH 弱算法警告词条在全部语言包中完整存在")
+    fun testSshAlgorithmWarningI18nKeysExistAcrossAllBundles() {
+        val keys = listOf(
+            "termora.ssh.warning.title",
+            "termora.ssh.warning.server",
+            "termora.ssh.warning.algorithms",
+            "termora.ssh.warning.description",
+            "termora.ssh.warning.continue-once",
+            "termora.ssh.warning.cancel",
+            "termora.ssh.warning.cancelled",
+            "termora.ssh.warning.pubkey-auth",
+            "termora.ssh.warning.pubkey-auth-description",
+        )
+        assertKeysPresentInBundles(allBundles, keys)
+    }
+
+    /**
+     * 校验 SSH 连接信息浮窗使用的全部标签与状态词条在默认与繁简体核心语言包中完整存在。
+     */
+    @Test
+    @DisplayName("国际化-SSH 连接信息浮窗词条在默认与繁简体语言包中完整存在")
+    fun testSshConnectionInfoI18nKeysExistAcrossCoreBundles() {
+        val keys = listOf(
+            "termora.visual-window.connection-information",
+            "termora.visual-window.connection-information.item",
+            "termora.visual-window.connection-information.value",
+            "termora.visual-window.connection-information.target",
+            "termora.visual-window.connection-information.server-version",
+            "termora.visual-window.connection-information.sessions",
+            "termora.visual-window.connection-information.sessions-value",
+            "termora.visual-window.connection-information.sessions-value-with-jumps",
+            "termora.visual-window.connection-information.active-channels",
+            "termora.visual-window.connection-information.proxy",
+            "termora.visual-window.connection-information.proxy-active",
+            "termora.visual-window.connection-information.proxy-none-direct",
+            "termora.visual-window.connection-information.proxy-none-via-jump",
+            "termora.visual-window.connection-information.proxy-bypassed-by-jump",
+            "termora.visual-window.connection-information.proxy-bypassed-loopback",
+            "termora.visual-window.connection-information.jump-hosts",
+            "termora.visual-window.connection-information.jump-hosts-none",
+            "termora.visual-window.connection-information.jump-hosts-summary",
+            "termora.visual-window.connection-information.port-forwarding",
+            "termora.visual-window.connection-information.status",
+            "termora.visual-window.connection-information.state.connecting",
+            "termora.visual-window.connection-information.state.connected",
+            "termora.visual-window.connection-information.state.disconnected",
+            "termora.visual-window.connection-information.copy-value",
+            "termora.visual-window.connection-information.copy-all",
+            "termora.visual-window.connection-information.refresh",
+        )
+        assertKeysPresentInBundles(coreBundles, keys)
+    }
+
+    /**
+     * 校验 RDP 连接方式配置与代理/跳板机错误提示词条在默认与繁简体核心语言包中完整存在。
+     */
+    @Test
+    @DisplayName("国际化-RDP 配置与错误词条在默认与繁简体语言包中完整存在")
+    fun testRdpI18nKeysExistAcrossCoreBundles() {
+        val keys = listOf(
+            "termora.rdp.error.proxy-conflict",
+            "termora.rdp.error.jump-host-unavailable",
+            "termora.rdp.error.freerdp-missing",
+            "termora.rdp.error.freerdp-exit",
+            "termora.rdp.error.proxy-port",
+            "termora.rdp.error.proxy-response",
+            "termora.rdp.error.http-proxy",
+            "termora.rdp.error.socks-auth",
+            "termora.rdp.error.socks-proxy",
+            "termora.new-host.rdp.invalid-address",
+            "termora.new-host.rdp.connection-activex",
+            "termora.new-host.rdp.connection-external",
+            "termora.new-host.rdp.connection-freerdp",
+        )
+        assertKeysPresentInBundles(coreBundles, keys)
+    }
+
+    private fun assertKeysPresentInBundles(bundlePaths: List<String>, keys: List<String>) {
+        val classLoader = Thread.currentThread().contextClassLoader
+        for (path in bundlePaths) {
+            val properties = Properties()
+            val stream = assertNotNull(classLoader.getResourceAsStream(path), "Missing resource $path")
+            stream.use { input ->
+                InputStreamReader(input, StandardCharsets.UTF_8).use { reader ->
+                    properties.load(reader)
+                }
+            }
+            for (key in keys) {
+                val value = properties.getProperty(key)
+                assertNotNull(value, "Missing key $key in $path")
+                assertTrue(value.isNotBlank(), "Blank key $key in $path")
+            }
+        }
     }
 }
