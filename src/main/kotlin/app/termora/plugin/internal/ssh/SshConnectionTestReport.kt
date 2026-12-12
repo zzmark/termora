@@ -236,7 +236,9 @@ internal class SshConnectionTestReportRecorder(
 
             SshClients.ConnectionStage.ClientAlgorithmsOffered,
             SshClients.ConnectionStage.ServerAlgorithmsOffered,
-            SshClients.ConnectionStage.AlgorithmWarning -> Unit
+            SshClients.ConnectionStage.AlgorithmWarning,
+            SshClients.ConnectionStage.AgentSigning,
+            SshClients.ConnectionStage.SecurityKeySigning -> Unit
         }
     }
 

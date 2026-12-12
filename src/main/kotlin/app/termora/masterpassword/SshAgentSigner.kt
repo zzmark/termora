@@ -125,11 +125,6 @@ class SshAgentSigner {
         return RpcFrame(command, body)
     }
 
-    private fun parseBlob(blob: ByteArray): PublicKey {
-        // ByteArrayBuffer 从 SSH wire key blob 解析 PublicKey。
-        return ByteArrayBuffer(blob).publicKey
-    }
-
     private fun flagsFor(algo: String): Byte =
         when (algo) {
             // RSA 强制 sha2-256（避免 sha1）；Ed25519 / ECDSA 不需要 flag。
@@ -147,6 +142,14 @@ class SshAgentSigner {
 
     companion object {
         private val log = LoggerFactory.getLogger(SshAgentSigner::class.java)
+
+        /**
+         * 从 SSH wire key blob 解析 [PublicKey]。
+         * [SshAgentWire.decodeIdentitiesAnswer] 已剥离外层 4 字节长度前缀，这里直接读取裸公钥结构。
+         */
+        internal fun parseBlob(blob: ByteArray): PublicKey {
+            return ByteArrayBuffer(blob).rawPublicKey
+        }
 
         /**
          * 工具：把 OpenSSH 文本公钥（如 `ssh-ed25519 AAAA... comment`）解析为 [PublicKey]。

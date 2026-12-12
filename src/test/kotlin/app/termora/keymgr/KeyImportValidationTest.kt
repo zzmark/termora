@@ -1,7 +1,12 @@
 package app.termora.keymgr
 
+import app.termora.fido2.Fido2Algorithm
+import app.termora.fido2.Fido2Credential
+import app.termora.fido2.Fido2Flags
+import app.termora.fido2.Fido2Source
 import app.termora.ssh.SshExtensions
 import app.termora.ssh.mldsa.MlDsa44Ed25519
+import app.termora.ssh.sk.SshSkKeys
 import org.apache.sshd.common.config.keys.FilePasswordProvider
 import org.apache.sshd.common.config.keys.KeyUtils
 import org.apache.sshd.common.config.keys.writer.openssh.OpenSSHKeyEncryptionContext
@@ -48,6 +53,8 @@ class KeyImportValidationTest {
         val mldsaKp = MlDsa44Ed25519.generateKeyPair()
         val rsaKp = KeyUtils.generateKeyPair(KeyPairProvider.SSH_RSA, 2048)
         val ecdsaKp = KeyUtils.generateKeyPair(KeyPairProvider.ECDSA_SHA2_NISTP256, 256)
+        val ed25519SkKp = generateEd25519SkKeyPair()
+        val ecdsaSkKp = generateEcdsaSkKeyPair()
 
         val encryption = encryptionContext("passphrase-ok")
         val cases: List<Triple<String, KeyPair, OpenSSHKeyEncryptionContext?>> = listOf(
@@ -57,6 +64,10 @@ class KeyImportValidationTest {
             Triple("id_mldsa_enc", mldsaKp, encryption),
             Triple("id_rsa_plain", rsaKp, null),
             Triple("id_ecdsa_plain", ecdsaKp, null),
+            Triple("id_ed25519_sk_plain", ed25519SkKp, null),
+            Triple("id_ed25519_sk_enc", ed25519SkKp, encryption),
+            Triple("id_ecdsa_sk_plain", ecdsaSkKp, null),
+            Triple("id_ecdsa_sk_enc", ecdsaSkKp, encryption),
         )
 
         for ((fileName, kp, enc) in cases) {
@@ -83,6 +94,14 @@ class KeyImportValidationTest {
         val mldsaA = MlDsa44Ed25519.generateKeyPair()
         val mldsaB = MlDsa44Ed25519.generateKeyPair()
         assertMismatchedRejected(tempDir.resolve("forged_mldsa_plain"), mldsaA, mldsaB, encryption = null)
+
+        val edSkA = generateEd25519SkKeyPair()
+        val edSkB = generateEd25519SkKeyPair()
+        assertMismatchedRejected(tempDir.resolve("forged_ed25519_sk_plain"), edSkA, edSkB, encryption = null)
+
+        val ecSkA = generateEcdsaSkKeyPair()
+        val ecSkB = generateEcdsaSkKeyPair()
+        assertMismatchedRejected(tempDir.resolve("forged_ecdsa_sk_plain"), ecSkA, ecSkB, encryption = null)
     }
 
     /**
@@ -162,6 +181,16 @@ class KeyImportValidationTest {
                 OhKeyPair.TYPE_MLDSA44_ED25519,
                 MlDsa44Ed25519.KEY_SIZE_BITS,
             ),
+            Triple(
+                generateEd25519SkKeyPair(),
+                OhKeyPair.TYPE_ED25519_SK,
+                SshSkKeys.KEY_SIZE_BITS,
+            ),
+            Triple(
+                generateEcdsaSkKeyPair(),
+                OhKeyPair.TYPE_ECDSA_SK,
+                SshSkKeys.KEY_SIZE_BITS,
+            ),
         )
 
         for ((kp, expectedType, expectedLength) in cases) {
@@ -183,6 +212,98 @@ class KeyImportValidationTest {
         assertFailsWith<InvalidKeyException> {
             validateImportedKeyPair(KeyPair(edPublic, unknownPrivate))
         }
+    }
+
+    /**
+     * 验证将 `WINDOWS_HELLO` 的 `ECDSA-SK` 密钥导出为标准 OpenSSH 文件后再按指定来源重新导入时，
+     * 能完整恢复 `Fido2Source.WINDOWS_HELLO`；默认未指定时保持 `EXTERNAL_USB`，且 `ED25519-SK` 拒绝平台绑定来源。
+     */
+    @Test
+    @DisplayName("密钥导入导出-ECDSA-SK 允许恢复平台安全密钥来源且默认保持外置钥匙")
+    fun testEcdsaSkExportImportPreservesChosenSource(@TempDir tempDir: Path) {
+        val delegate = KeyUtils.generateKeyPair(KeyPairProvider.ECDSA_SHA2_NISTP256, 256)
+        val helloCred = Fido2Credential(
+            algorithm = Fido2Algorithm.ECDSA_P256,
+            application = "ssh:hello",
+            flags = (Fido2Flags.USER_PRESENCE.toInt() or Fido2Flags.USER_VERIFICATION.toInt()).toByte(),
+            keyHandle = byteArrayOf(21, 22, 23, 24, 25, 26),
+            publicKeyRaw = SshSkKeys.encodeRawNistP256PublicKey(delegate.public as java.security.interfaces.ECPublicKey),
+            source = Fido2Source.WINDOWS_HELLO,
+        )
+        val storedHello = SshSkKeys.encodeOhKeyPair(helloCred, name = "win-hello")
+        val originalKp = OhKeyPairKeyPairProvider.generateKeyPair(storedHello)
+
+        val exportedFile = tempDir.resolve("id_ecdsa_sk_hello")
+        Files.newOutputStream(exportedFile).use { out ->
+            OpenSSHKeyPairResourceWriter.INSTANCE.writePrivateKey(originalKp, "win-hello", null, out)
+        }
+        val decoded = loadSingleKeyPair(exportedFile, passphrase = null)
+
+        // 不指定来源时按 OpenSSH 标准默认回退为 EXTERNAL_USB
+        val defaultImported = createImportedOhKeyPair(decoded, name = "reimport-usb", remark = "")
+        assertEquals(Fido2Source.EXTERNAL_USB, SshSkKeys.inspectMetadata(defaultImported)?.source)
+
+        // 指定为 WINDOWS_HELLO 后持久化与还原均恢复 WINDOWS_HELLO
+        val helloImported = createImportedOhKeyPair(
+            decoded,
+            name = "reimport-hello",
+            remark = "",
+            skSource = Fido2Source.WINDOWS_HELLO,
+        )
+        assertEquals(Fido2Source.WINDOWS_HELLO, SshSkKeys.inspectMetadata(helloImported)?.source)
+        val restored = OhKeyPairKeyPairProvider.generateKeyPair(helloImported)
+        assertEquals(originalKp.private, restored.private)
+
+        // 校验平台可导入来源列表与 ED25519-SK 来源限制
+        assertEquals(
+            listOf(Fido2Source.EXTERNAL_USB, Fido2Source.WINDOWS_HELLO),
+            importableSkSourcesFor(OhKeyPair.TYPE_ECDSA_SK, isWindows = true, isMacOS = false),
+        )
+        assertEquals(
+            listOf(Fido2Source.EXTERNAL_USB, Fido2Source.MAC_SECURE_ENCLAVE),
+            importableSkSourcesFor(OhKeyPair.TYPE_ECDSA_SK, isWindows = false, isMacOS = true),
+        )
+        assertEquals(
+            listOf(Fido2Source.EXTERNAL_USB),
+            importableSkSourcesFor(OhKeyPair.TYPE_ECDSA_SK, isWindows = false, isMacOS = false),
+        )
+        assertEquals(
+            listOf(Fido2Source.EXTERNAL_USB),
+            importableSkSourcesFor(OhKeyPair.TYPE_ED25519_SK, isWindows = true, isMacOS = true),
+        )
+
+        val edSkKp = generateEd25519SkKeyPair()
+        assertFailsWith<InvalidKeyException> {
+            createImportedOhKeyPair(edSkKp, name = "bad-ed-source", remark = "", skSource = Fido2Source.WINDOWS_HELLO)
+        }
+    }
+
+    private fun generateEd25519SkKeyPair(): KeyPair {
+        val delegate = KeyUtils.generateKeyPair(KeyPairProvider.SSH_ED25519, 256)
+        return SshSkKeys.credentialToKeyPair(
+            Fido2Credential(
+                algorithm = Fido2Algorithm.ED25519,
+                application = "ssh:",
+                flags = Fido2Flags.USER_PRESENCE,
+                keyHandle = byteArrayOf(1, 2, 3, 4, 5, 6),
+                publicKeyRaw = SshSkKeys.encodeRawEd25519PublicKey(delegate.public),
+                source = Fido2Source.EXTERNAL_USB,
+            )
+        )
+    }
+
+    private fun generateEcdsaSkKeyPair(): KeyPair {
+        val delegate = KeyUtils.generateKeyPair(KeyPairProvider.ECDSA_SHA2_NISTP256, 256)
+        return SshSkKeys.credentialToKeyPair(
+            Fido2Credential(
+                algorithm = Fido2Algorithm.ECDSA_P256,
+                application = "ssh:test",
+                flags = Fido2Flags.USER_PRESENCE,
+                keyHandle = byteArrayOf(7, 8, 9, 10, 11, 12),
+                publicKeyRaw = SshSkKeys.encodeRawNistP256PublicKey(delegate.public as java.security.interfaces.ECPublicKey),
+                source = Fido2Source.EXTERNAL_USB,
+            )
+        )
     }
 
     private fun assertMismatchedRejected(

@@ -4,6 +4,7 @@ import app.termora.*
 import app.termora.database.DatabaseManager
 import app.termora.keyboardinteractive.TerminalUserInteraction
 import app.termora.keymgr.OhKeyPairKeyPairProvider
+import app.termora.ssh.sk.SshSkSignatures
 import app.termora.terminal.TerminalSize
 import app.termora.x11.X11ChannelFactory
 import com.formdev.flatlaf.FlatLaf
@@ -98,6 +99,8 @@ object SshClients {
         KeyExchangeFailed,
         AlgorithmWarning,
         Authenticating,
+        AgentSigning,
+        SecurityKeySigning,
         Authenticated,
         JumpForwarding,
     }
@@ -227,6 +230,7 @@ object SshClients {
     val CONNECTION_CHAIN_KEY = AttributeRepository.AttributeKey<ConnectionChainInfo>()
     val HOST_KEY = AttributeRepository.AttributeKey<Host>()
     internal val SERVER_AUTH_METHODS_KEY = AttributeRepository.AttributeKey<List<String>>()
+    internal val AGENT_SIGNING_REPORTER = AttributeRepository.AttributeKey<() -> Unit>()
     private val KEX_FAILURE = AttributeRepository.AttributeKey<Throwable>()
     private val KEX_CLIENT_PROPOSAL_REPORTER =
         AttributeRepository.AttributeKey<(Map<KexProposalOption, String>) -> Unit>()
@@ -636,6 +640,16 @@ object SshClients {
 
         session.setAttribute(HOST_KEY, host)
         session.setAttribute(PUBKEY_AUTH_ENDPOINT_KEY, endpointDisplay)
+        session.setAttribute(AGENT_SIGNING_REPORTER) {
+            progressListener.onProgress(
+                ConnectionProgress(ConnectionStage.AgentSigning, host, session, hop = hop)
+            )
+        }
+        session.setAttribute(SshSkSignatures.SK_SIGNING_REPORTER) {
+            progressListener.onProgress(
+                ConnectionProgress(ConnectionStage.SecurityKeySigning, host, session, hop = hop)
+            )
+        }
 
         try {
             progressListener.onProgress(ConnectionProgress(ConnectionStage.Authenticating, host, session, hop = hop))
@@ -654,6 +668,9 @@ object SshClients {
                     username = askUserInfo.username
                 ), client, middleware, hop, progressListener, promptOnAuthFailure
             )
+        } finally {
+            session.removeAttribute(AGENT_SIGNING_REPORTER)
+            session.removeAttribute(SshSkSignatures.SK_SIGNING_REPORTER)
         }
 
         progressListener.onProgress(ConnectionProgress(ConnectionStage.Authenticated, host, session, hop = hop))

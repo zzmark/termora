@@ -9,7 +9,7 @@ data class OhKeyPair(
     val publicKey: String,
     // base64
     val privateKey: String,
-    // RSA、ED25519、ECDSA-SHA2-NISTP256/384/521、MLDSA44-ED25519
+    // RSA、ED25519、ECDSA-SHA2-NISTP256/384/521、MLDSA44-ED25519、ED25519-SK、ECDSA-SK
     val type: String,
     val name: String,
     val remark: String,
@@ -24,6 +24,8 @@ data class OhKeyPair(
         const val TYPE_ECDSA_SHA2_NISTP384 = "ECDSA-SHA2-NISTP384"
         const val TYPE_ECDSA_SHA2_NISTP521 = "ECDSA-SHA2-NISTP521"
         const val TYPE_MLDSA44_ED25519 = "MLDSA44-ED25519"
+        const val TYPE_ED25519_SK = "ED25519-SK"
+        const val TYPE_ECDSA_SK = "ECDSA-SK"
 
         val empty = OhKeyPair(String(), String(), String(), String(), String(), String(), 0, 0)
     }

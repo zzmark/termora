@@ -1,10 +1,16 @@
 package app.termora.keymgr
 
+import app.termora.fido2.Fido2Algorithm
+import app.termora.fido2.Fido2Source
 import app.termora.randomUUID
 import app.termora.ssh.mldsa.MlDsa44Ed25519
 import app.termora.ssh.mldsa.MlDsa44Ed25519PrivateKey
+import app.termora.ssh.sk.SshSkKeys
+import app.termora.ssh.sk.SshSkPrivateKey
+import com.formdev.flatlaf.util.SystemInfo
 import org.apache.commons.codec.binary.Base64
 import org.apache.sshd.common.config.keys.KeyUtils
+import org.apache.sshd.common.config.keys.u2f.SecurityKeyPublicKey
 import org.apache.sshd.common.keyprovider.KeyPairProvider
 import java.math.BigInteger
 import java.security.InvalidKeyException
@@ -15,9 +21,32 @@ import java.security.spec.ECFieldFp
 import org.bouncycastle.math.ec.ECCurve as BcECCurve
 
 /**
+ * 返回指定 `OhKeyPair` 安全密钥类型在当前平台可选择的 [Fido2Source] 列表（默认外置安全密钥排首位）。
+ */
+internal fun importableSkSourcesFor(
+    ohKeyPairType: String,
+    isWindows: Boolean = SystemInfo.isWindows,
+    isMacOS: Boolean = SystemInfo.isMacOS,
+): List<Fido2Source> = when (ohKeyPairType) {
+    OhKeyPair.TYPE_ECDSA_SK -> buildList {
+        add(Fido2Source.EXTERNAL_USB)
+        if (isWindows) add(Fido2Source.WINDOWS_HELLO)
+        if (isMacOS) add(Fido2Source.MAC_SECURE_ENCLAVE)
+    }
+
+    OhKeyPair.TYPE_ED25519_SK -> listOf(Fido2Source.EXTERNAL_USB)
+    else -> emptyList()
+}
+
+/**
  * 将校验后的导入密钥对直接构造为 `OhKeyPair` 模型，避免受界面控件旧选项干扰。
  */
-internal fun createImportedOhKeyPair(keyPair: KeyPair, name: String, remark: String): OhKeyPair {
+internal fun createImportedOhKeyPair(
+    keyPair: KeyPair,
+    name: String,
+    remark: String,
+    skSource: Fido2Source? = null,
+): OhKeyPair {
     val keyType = KeyUtils.getKeyType(keyPair)
     val ohKeyPairType = when (keyType) {
         KeyPairProvider.SSH_RSA -> OhKeyPair.TYPE_RSA
@@ -26,10 +55,29 @@ internal fun createImportedOhKeyPair(keyPair: KeyPair, name: String, remark: Str
         KeyPairProvider.ECDSA_SHA2_NISTP256 -> OhKeyPair.TYPE_ECDSA_SHA2_NISTP256
         KeyPairProvider.ECDSA_SHA2_NISTP384 -> OhKeyPair.TYPE_ECDSA_SHA2_NISTP384
         KeyPairProvider.ECDSA_SHA2_NISTP521 -> OhKeyPair.TYPE_ECDSA_SHA2_NISTP521
-        else -> throw UnsupportedOperationException("Key type:${keyType}. Only RSA/ED25519/ECDSA/MLDSA44-ED25519 keys are supported.")
+        SshSkKeys.KEY_TYPE_ED25519_SK -> OhKeyPair.TYPE_ED25519_SK
+        SshSkKeys.KEY_TYPE_ECDSA_SK -> OhKeyPair.TYPE_ECDSA_SK
+        else -> throw UnsupportedOperationException("Key type:${keyType}. Only RSA/ED25519/ECDSA/MLDSA44-ED25519/ED25519-SK/ECDSA-SK keys are supported.")
     }
 
     validateImportedKeyPair(keyPair)
+
+    val skPrivate = keyPair.private as? SshSkPrivateKey
+    if (skPrivate != null) {
+        val effectiveKeyPair = if (skSource != null) {
+            if (skPrivate.algorithmType == Fido2Algorithm.ED25519 && skSource != Fido2Source.EXTERNAL_USB) {
+                throw InvalidKeyException("ED25519-SK only supports EXTERNAL_USB security key source")
+            }
+            KeyPair(keyPair.public, skPrivate.withSource(skSource))
+        } else {
+            keyPair
+        }
+        return SshSkKeys.encodeOhKeyPair(
+            keyPair = effectiveKeyPair,
+            name = name,
+            remark = remark,
+        )
+    }
 
     return OhKeyPair(
         name = name,
@@ -51,6 +99,25 @@ internal fun validateImportedKeyPair(keyPair: KeyPair) {
         ?: throw InvalidKeyException("Imported key pair does not contain a public key")
     val privateKey = keyPair.private
         ?: throw InvalidKeyException("Imported key pair does not contain a private key")
+    if (privateKey is SshSkPrivateKey) {
+        val skPublicKey = publicKey as? SecurityKeyPublicKey<*>
+            ?: throw InvalidKeyException("Private key does not match public key")
+        if (skPublicKey.keyType != privateKey.keyType) {
+            throw InvalidKeyException("Private key does not match public key")
+        }
+        if (privateKey.application.isBlank()) {
+            throw InvalidKeyException("Security key application must not be blank")
+        }
+        if (privateKey.keyHandle.isEmpty()) {
+            throw InvalidKeyException("Security key handle must not be empty")
+        }
+        if (skPublicKey.appName != privateKey.application ||
+            !KeyUtils.compareKeys(skPublicKey.delegatePublicKey, privateKey.publicKey.delegatePublicKey)
+        ) {
+            throw InvalidKeyException("Private key does not match public key")
+        }
+        return
+    }
     if (privateKey is MlDsa44Ed25519PrivateKey) {
         val expected = privateKey.derivePublicKey()
         if (expected != publicKey) {

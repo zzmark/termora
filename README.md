@@ -22,6 +22,7 @@
 - **SSH 终端系统状态栏**：参考 MobaXterm，底部单行展示 CPU 历史、内存、网络、用户与存储使用率，支持模块显隐、详情复制和常规开关，[详见文档](docs/features/ssh-system-status.md)。
 - **终端 Asciinema 录制**：支持 asciicast v3 录制、v2/v3 回放、可选键盘输入录制，且支持 zstd 压缩录像，[详见文档](docs/features/terminal-recording.md)。
 - **支持前沿 SSH 后量子与现代算法**：支持 `mlkem768x25519-sha256` / `sntrup761x25519-sha512@openssh.com` 后量子密钥交换与 OpenSSH 10.6 `ssh-mldsa44-ed25519` 后量子混合主机/用户密钥，[详见文档](docs/features/ssh-algorithms.md)。
+- **支持 FIDO2 硬件安全密钥（SSH-SK）**：支持 `sk-ssh-ed25519@openssh.com` 与 `sk-ecdsa-sha2-nistp256@openssh.com` 客户端公钥认证（含 Windows 11 `webauthn.dll` / Windows Hello 零管理员权限接入及 SSH Agent `sk-*` 签名修复），[详见文档](docs/features/fido2.md)。
 - **自定义终端主题**：支持复制、重命名、删除、重置与编辑 24 项配色，[详见文档](docs/features/custom-themes.md)。
 - **主机标签页颜色**：主机树与标签页右键可设预设色或自定义颜色。
 - **自动 AOT Cache 加速**：Windows ZIP 与 Linux tar.gz 自动探测并训练 JDK 25 AOT Cache 缩短冷启动，失败自动回退，[详见文档](docs/features/aot-cache.md)。

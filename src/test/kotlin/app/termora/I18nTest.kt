@@ -97,6 +97,65 @@ class I18nTest {
     }
 
     /**
+     * 校验等待 SSH Agent 签名连接状态词条在全部 6 套语言包中完整存在，且简体中文文案精确匹配预期。
+     */
+    @Test
+    @DisplayName("国际化-SSH Agent 等待签名词条在全部语言包中完整存在")
+    fun testSshAgentSigningI18nKeyExistsAcrossAllBundles() {
+        assertKeysPresentInBundles(allBundles, listOf("termora.ssh.connection.agent-signing"))
+        val zhCn = ResourceBundle.getBundle("i18n/messages", LocaleUtils.toLocale("zh_CN"))
+        assertEquals("正在等待 SSH Agent 签名", zhCn.getString("termora.ssh.connection.agent-signing"))
+    }
+
+    /**
+     * 校验 FIDO2 安全密钥（连接状态、密钥管理器与设置状态面板）全部词条在全部 6 套语言包中完整存在。
+     */
+    @Test
+    @DisplayName("国际化-FIDO2 安全密钥全部词条在全部语言包中完整存在")
+    fun testFido2AndSkI18nKeysExistAcrossAllBundles() {
+        val keys = listOf(
+            "termora.ssh.connection.sk-signing",
+            "termora.settings.ssh.fido2.title",
+            "termora.settings.ssh.fido2.refresh",
+            "termora.settings.ssh.fido2.checking",
+            "termora.settings.ssh.fido2.algorithms",
+            "termora.settings.ssh.fido2.operations",
+            "termora.settings.ssh.fido2.empty",
+            "termora.fido2.source.external-usb",
+            "termora.fido2.source.windows-hello",
+            "termora.fido2.source.mac-secure-enclave",
+            "termora.fido2.status.available",
+            "termora.fido2.status.unavailable",
+            "termora.fido2.reason.os-version-too-low",
+            "termora.fido2.reason.library-missing",
+            "termora.fido2.reason.permission-denied",
+            "termora.fido2.reason.hardware-unavailable",
+            "termora.fido2.reason.unsupported-by-platform",
+            "termora.fido2.reason.not-implemented",
+            "termora.fido2.operation.enroll",
+            "termora.fido2.operation.sign",
+            "termora.fido2.operation.list-resident",
+            "termora.keymgr.fido2.source",
+            "termora.keymgr.fido2.application",
+            "termora.keymgr.fido2.verify-required",
+            "termora.keymgr.fido2.resident-key",
+            "termora.keymgr.fido2.enrolling",
+            "termora.keymgr.fido2.algorithm-unsupported",
+            "termora.keymgr.fido2.no-source",
+            "termora.keymgr.fido2.read-resident",
+            "termora.keymgr.fido2.read-resident.title",
+            "termora.keymgr.fido2.read-resident.load",
+            "termora.keymgr.fido2.read-resident.loading",
+            "termora.keymgr.fido2.read-resident.empty",
+            "termora.keymgr.fido2.read-resident.select-hint",
+            "termora.keymgr.fido2.export-platform-warning",
+        )
+        assertKeysPresentInBundles(allBundles, keys)
+        val zhCn = ResourceBundle.getBundle("i18n/messages", LocaleUtils.toLocale("zh_CN"))
+        assertEquals("正在等待安全密钥验证…", zhCn.getString("termora.ssh.connection.sk-signing"))
+    }
+
+    /**
      * 校验 SSH 弱算法确认框（含公钥认证签名）词条在全部 6 套语言包中完整存在。
      */
     @Test

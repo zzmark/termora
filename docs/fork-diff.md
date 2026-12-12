@@ -14,6 +14,7 @@
 | SSH 终端系统状态栏 | 底部单行状态栏展示主机、CPU 及 32 次采样历史、内存、网络上传/下载、当前用户与存储挂载点，共享短期 Exec 采集，支持右键复制、模块显隐与开关 | [SSH 系统状态栏](features/ssh-system-status.md) |
 | SSH 算法策略与连接诊断 | 新增「设置 → SSH」全局默认页，实现 `SSH 连接 > 设置-SSH > MINA 默认` 三层算法继承与弱算法确认；按主机配置五类算法三段策略（正常/警告/禁用），并将客户端公钥认证签名策略与主机密钥解耦（禁用 `ssh-dss`，对 `ssh-rsa` 在私钥签名前弹窗确认）；连接日志带毫秒时间戳、跳板前缀区分（`[SSH][跳板]` / `[SSH][跳板 i/N]`）及每跳代理状态输出，浮动工具栏提供「连接信息」浮窗查看协商算法、会话/通道数、代理与跳板明细，普通模式输出明确 KEX 失败原因，统一 Debug 开关查看完整握手提议 | [SSH 算法策略与诊断](features/ssh-algorithms.md) |
 | 后量子 SSH 密钥 `ssh-mldsa44-ed25519` | 基于内嵌 Bouncy Castle（`app.termora.ssh.mldsa` 与 `app.termora.ssh.SshExtensions`）实现兼容 OpenSSH 10.6（`draft-ietf-sshm-composite-sigs`）的 ML-DSA-44 + Ed25519 后量子混合签名，支持密钥管理器生成/导入（明文及 bcrypt 口令加密 `openssh-key-v1` 并校验公私钥匹配）/导出/`ssh-copy-id`、主机密钥协商（默认优先于 `ssh-ed25519`）、`known_hosts` 读写校验、公钥认证及本机 `ssh-agent` 公钥解析（暂不支持证书变体） | [SSH 算法策略与诊断](features/ssh-algorithms.md) |
+| FIDO2 硬件安全密钥与 SSH-SK 认证 | 新增纯 FIDO2 服务层（`app.termora.fido2`）与 OpenSSH `PROTOCOL.u2f` 适配层（`app.termora.ssh.sk`），支持 `sk-ssh-ed25519@openssh.com`（`ED25519-SK`）与 `sk-ecdsa-sha2-nistp256@openssh.com`（`ECDSA-SK`）密钥生成、OpenSSH 明文/加密导入导出、`ssh-copy-id`、读取常驻密钥入口及「设置 → SSH」能力状态自检面板；Windows 11 22H2+ 通过 `webauthn.dll` 零管理员权限接入外置安全密钥与 Windows Hello，macOS 26+ 与 Linux 预留可编译 Provider 桩 | [FIDO2 安全密钥](features/fido2.md)、[macOS/Linux 实现指南](development/fido2-macos-linux-guide.md) |
 | 终端录制与 zstd 压缩 | 支持 asciicast v3 录制与可选键盘输入录制、日志浏览器回放 v2/v3（倍速/暂停/进度跳转与控制序列隔离）、后台 zstd 压缩与重启恢复补压 | [终端录制与回放](features/terminal-recording.md) |
 | 自定义终端主题 | 「设置 → 主题颜色」基于 `Custom Light`/`Custom Dark` 基底复制、重命名、删除、重置与编辑 24 项颜色，修改后热重载生效并联动外观设置 | [自定义终端主题](features/custom-themes.md) |
 | 主机标签页颜色 | 为主机配置预设色与自定义颜色（适配明暗主题叠加），在主机树与标签页右键提供统一入口并实时刷新同主机已打开标签页 | - |
@@ -23,6 +24,7 @@
 ## 2. 增强与修复
 
 - **SSH Agent 跨平台端点隔离与默认回退**：「设置 → SSH」按平台独立保存默认 SSH Agent（不跨平台同步），主机下拉首项支持选择「默认值」并按 `SSH 连接 > 设置-SSH > 系统默认` 解析；`SshAgentConfiguration` 全平台支持自定义 Unix Socket / Named Pipe 并在遇到跨平台不兼容端点时回落到默认值，仅修改主机其他字段保存时保留原配置。
+- **SSH Agent `sk-*` 签名截断修复与等待签名状态日志**：新增基于 JGit 公开 `Connector` 接口的 `TermoraSshAgentClient`，解析 `SSH2_AGENT_SIGN_RESPONSE` 时为 `SecurityKeyPublicKey` 完整保留 `string raw_sig || uint8 flags || uint32 counter`，修复 JGit 默认客户端截断安全密钥签名的问题；同时在等待 SSH Agent 签名（`ConnectionStage.AgentSigning`）与硬件安全密钥验证（`ConnectionStage.SecurityKeySigning`）时在终端输出带时间戳与跳板前缀的等待提示。详见 [FIDO2 安全密钥](features/fido2.md)。
 - **SSH SOCKS5 代理握手修复**：新增符合 RFC 1928 / RFC 1929 的 `SshSocks5ClientConnector` 替换 JGit 7.8.1 存在 JGit #317 缺陷的 `Socks5ClientConnector`，完整消费服务端 CONNECT 响应（IPv4/IPv6/FQDN）并支持代理端域名解析与 TCP 分片交付，避免多余响应字节污染后续 SSH 握手流；同时遵循代理认证开关决定是否发送凭据。
 - **SSH 未保存主机代理生效修复**：在 `MyJGitSshClient` 按会话注册当前连接的 `Host`，`MyIoConnector.connect` 优先读取会话注册主机再回退数据库记录，并在经跳板机本地转发（`Middleware`）阶段跳过代理，修复主机配置页「测试连接」等未入库场景跳过代理的问题。
 - **SSH 测试连接分级报告**：将 SSH 主机设置页「测试连接」结果升级为按连接顺序自上而下展示每跳与各阶段状态及耗时的报告弹窗（代理连接仅在配置时展示，跳板机默认折叠且失败自动展开并包含端口转发，支持展开五类协商算法）；测试期禁用认证失败重输弹窗，并在服务端返回允许方式时提示服务端支持的认证方式。

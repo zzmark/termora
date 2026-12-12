@@ -1,6 +1,7 @@
 package app.termora.plugin.internal.ssh
 
 import app.termora.Application
+import app.termora.ssh.sk.SshSkSignatures
 import kotlinx.serialization.Serializable
 import org.apache.sshd.client.ClientBuilder
 import org.apache.sshd.client.kex.DHGClient
@@ -241,7 +242,9 @@ internal object SshAlgorithms {
     }
 
     fun pubKeyAuthFactories(): List<NamedFactory<Signature>> {
-        val supported = allHostKeyFactories().filterNot { it.name in PUBKEY_AUTH_DISABLED_ALGORITHMS }
+        val supported = allHostKeyFactories()
+            .filterNot { it.name in PUBKEY_AUTH_DISABLED_ALGORITHMS }
+            .map { SshSkSignatures.clientSignatureFactory(it.name) ?: it }
         val (warn, normal) = supported.partition { isPubKeyAuthWarningAlgorithm(it.name) }
         return normal + warn
     }

@@ -6,7 +6,7 @@
 
 | 路径 | 职责说明 |
 | --- | --- |
-| `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板、内置协议与核心定制模块（SSH / RDP / `ssh` 扩展注册与 `mldsa` / `masterpassword` / `aot` / `tlog` / `split`） |
+| `src/main/kotlin/app/termora/`、`src/main/java/app/termora/` | 主程序、终端面板、内置协议与核心定制模块（SSH / RDP / `fido2` / `ssh` 扩展注册与 `mldsa`、`sk` / `masterpassword` / `aot` / `tlog` / `split`） |
 | `src/main/java/org/apache/sshd/` | `sshd-common:2.20.1` 的 3 个最小扩展补丁类（`Buffer`、`BufferPublicKeyParser`、`KeyUtils`），提供未知公钥编码、`registerParser`、`getKeyType` 精确匹配及密钥位数解析器扩展 |
 | `src/main/csharp/RdpActiveXHost.cs` | Windows 原生 MSTSC ActiveX 宿主源码（构建期由本机 `csc.exe` 编译打包） |
 | `src/main/resources/` | 图标资源、`scripts/system-status.sh` 与 `i18n/messages*.properties` |
@@ -48,7 +48,7 @@
   - 在 `NewHostDialogV2` 保存已有主机属性时必须更新 `updateDate`，便于同步机制识别变更。
   - macOS 保存 RDP 主机时须保留来自 Windows 的连接方式与隐藏重定向字段。
 - **AOT Cache 安全边界**：仅在可写便携布局（`AppLayout.Zip` / `AppLayout.TarGz`）改写主 `.cfg`；AppX、DEB、AppImage 和签名后的 macOS `.app` 必须跳过。
-- **SSH 扩展注册与公钥认证边界**：`app.termora.ssh.SshExtensions.register()` 仅允许在 `ApplicationInitializr` 与测试 setup（`@BeforeEach` / `@BeforeAll`）中调用，生产业务代码禁止隐式调用注册；客户端公钥认证策略独立于 `HostKey` 策略（内置禁用 `ssh-dss` 系列，对 `ssh-rsa` 系列在签名前弹出一次确认警告）。
+- **SSH 扩展注册与公钥认证边界**：`app.termora.ssh.SshExtensions.register()` 仅允许在 `ApplicationInitializr` 与测试 setup（`@BeforeEach` / `@BeforeAll`）中调用，生产业务代码禁止隐式调用注册；客户端公钥认证策略独立于 `HostKey` 策略（内置禁用 `ssh-dss` 系列，对 `ssh-rsa` 系列在签名前弹出一次确认警告，`sk-*` 客户端硬件签名工厂仅注入 `SshAlgorithms.pubKeyAuthFactories()`）；`app.termora.fido2.*` 为纯 FIDO2 领域层，禁止引入 `org.apache.sshd.*`。
 - **代码风格与国际化**：遵循 `kotlin.code.style=official`（4 空格缩进）及现有 Swing/协程写法，不擅自引入新格式化工具；新增或修改界面文案时至少同步补齐 `messages.properties`、`messages_zh_CN.properties`、`messages_zh_TW.properties`。
 
 ## 文档与提交约定

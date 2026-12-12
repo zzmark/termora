@@ -100,6 +100,14 @@ internal fun formatSshConnectionStatusLine(
     return "[${timestamp.format(sshLogTimeFormatter)}] ${sshConnectionPrefix(hop)} $message"
 }
 
+internal fun sshAgentSigningMessage(): String {
+    return I18n.getString("termora.ssh.connection.agent-signing")
+}
+
+internal fun sshSecurityKeySigningMessage(): String {
+    return I18n.getString("termora.ssh.connection.sk-signing")
+}
+
 internal fun sshConnectingAddressMessage(
     host: Host,
     hop: SshClients.ConnectionHop = SshClients.ConnectionHop.Direct,
@@ -419,6 +427,16 @@ class SSHTerminalTab(
                     hop = hop,
                 )
             }
+
+            SshClients.ConnectionStage.AgentSigning -> writeConnectionStatus(
+                sshAgentSigningMessage(),
+                hop = hop,
+            )
+
+            SshClients.ConnectionStage.SecurityKeySigning -> writeConnectionStatus(
+                sshSecurityKeySigningMessage(),
+                hop = hop,
+            )
 
             SshClients.ConnectionStage.Authenticated -> {
                 writeConnectionStatus(

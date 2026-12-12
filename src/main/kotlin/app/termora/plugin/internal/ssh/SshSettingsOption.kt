@@ -3,6 +3,10 @@ package app.termora.plugin.internal.ssh
 import app.termora.*
 import app.termora.OptionsPane.Companion.FORM_MARGIN
 import app.termora.database.DatabaseManager
+import app.termora.fido2.Fido2Operation
+import app.termora.fido2.Fido2ProviderCapabilities
+import app.termora.fido2.Fido2Service
+import app.termora.ssh.sk.SshSkDisplay
 import com.formdev.flatlaf.util.SystemInfo
 import com.jgoodies.forms.builder.FormBuilder
 import com.jgoodies.forms.layout.FormLayout
@@ -14,6 +18,7 @@ import org.eclipse.jgit.internal.transport.sshd.agent.connector.WinPipeConnector
 import org.eclipse.jgit.transport.sshd.agent.ConnectorFactory
 import java.awt.BorderLayout
 import java.awt.Component
+import java.awt.Font
 import java.awt.event.ItemEvent
 import javax.swing.*
 import javax.swing.event.DocumentEvent
@@ -30,6 +35,11 @@ internal class SshSettingsOption : JPanel(BorderLayout()), OptionsPane.Option {
         resetTooltip = I18n.getString("termora.new-host.ssh.restore-defaults"),
         onChange = { persistAlgorithms() },
     )
+    private val fido2RefreshBtn = JButton(I18n.getString("termora.settings.ssh.fido2.refresh"))
+    private val fido2RowsPanel = JPanel().apply {
+        layout = BoxLayout(this, BoxLayout.Y_AXIS)
+        isOpaque = false
+    }
     private var loading = false
 
     init {
@@ -93,8 +103,134 @@ internal class SshSettingsOption : JPanel(BorderLayout()), OptionsPane.Option {
             .add(agentHintLabel).xyw(1, 3, 3)
             .build()
 
+        val fido2Panel = createFido2StatusPanel()
+        renderFido2Capabilities(Fido2Service.getInstance().probeAll(forceRefresh = false))
+
         add(agentPanel, BorderLayout.NORTH)
         add(algorithmsEditor, BorderLayout.CENTER)
+        add(fido2Panel, BorderLayout.SOUTH)
+    }
+
+    private fun createFido2StatusPanel(): JPanel {
+        val header = JPanel(BorderLayout(8, 0)).apply {
+            isOpaque = false
+            add(
+                JLabel(I18n.getString("termora.settings.ssh.fido2.title")).apply {
+                    font = font.deriveFont(Font.BOLD)
+                },
+                BorderLayout.WEST,
+            )
+            add(fido2RefreshBtn, BorderLayout.EAST)
+        }
+
+        return JPanel(BorderLayout(0, 6)).apply {
+            isOpaque = false
+            border = BorderFactory.createCompoundBorder(
+                BorderFactory.createEmptyBorder(10, 0, 0, 0),
+                BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(1, 0, 0, 0, DynamicColor.BorderColor),
+                    BorderFactory.createEmptyBorder(8, 0, 0, 0),
+                ),
+            )
+            add(header, BorderLayout.NORTH)
+            add(fido2RowsPanel, BorderLayout.CENTER)
+        }
+    }
+
+    private fun renderFido2Capabilities(capabilities: List<Fido2ProviderCapabilities>) {
+        fido2RowsPanel.removeAll()
+        val secondaryColor = UIManager.getColor("Label.disabledForeground")
+        val errorColor = UIManager.getColor("Component.error.focusedBorderColor") ?: secondaryColor
+
+        if (capabilities.isEmpty()) {
+            fido2RowsPanel.add(
+                JLabel(I18n.getString("termora.settings.ssh.fido2.empty")).apply {
+                    foreground = secondaryColor
+                    alignmentX = Component.LEFT_ALIGNMENT
+                }
+            )
+        } else {
+            capabilities.forEachIndexed { index, cap ->
+                if (index > 0) {
+                    fido2RowsPanel.add(Box.createVerticalStrut(6))
+                }
+                val row = JPanel().apply {
+                    layout = BoxLayout(this, BoxLayout.Y_AXIS)
+                    isOpaque = false
+                    alignmentX = Component.LEFT_ALIGNMENT
+                }
+                val statusText = if (cap.available) {
+                    I18n.getString("termora.fido2.status.available")
+                } else {
+                    I18n.getString("termora.fido2.status.unavailable")
+                }
+                val titleLine = JPanel(BorderLayout(8, 0)).apply {
+                    isOpaque = false
+                    alignmentX = Component.LEFT_ALIGNMENT
+                    add(JLabel(SshSkDisplay.sourceLabel(cap.source)), BorderLayout.WEST)
+                    add(
+                        JLabel(statusText).apply {
+                            foreground = if (cap.available) {
+                                UIManager.getColor("Actions.Green") ?: UIManager.getColor("Label.foreground")
+                            } else {
+                                errorColor
+                            }
+                        },
+                        BorderLayout.EAST,
+                    )
+                }
+                row.add(titleLine)
+
+                val detailText = buildFido2CapabilitySummary(cap)
+                val detailLabel = JLabel(detailText).apply {
+                    foreground = secondaryColor
+                    font = font.deriveFont((font.size2D - 1f).coerceAtLeast(10f))
+                    alignmentX = Component.LEFT_ALIGNMENT
+                    toolTipText = detailText
+                }
+                row.add(detailLabel)
+                fido2RowsPanel.add(row)
+            }
+        }
+        fido2RowsPanel.revalidate()
+        fido2RowsPanel.repaint()
+    }
+
+    private fun buildFido2CapabilitySummary(cap: Fido2ProviderCapabilities): String {
+        if (!cap.available) {
+            return SshSkDisplay.statusDetail(cap.status)
+        }
+        val parts = mutableListOf<String>()
+        if (cap.supportedAlgorithms.isNotEmpty()) {
+            val algos = cap.supportedAlgorithms.joinToString(", ", transform = SshSkDisplay::algorithmLabel)
+            parts += "${I18n.getString("termora.settings.ssh.fido2.algorithms")}: $algos"
+        }
+        val supportedOps = Fido2Operation.entries
+            .filter { cap.supports(it) }
+            .joinToString(", ", transform = SshSkDisplay::operationLabel)
+        if (supportedOps.isNotEmpty()) {
+            parts += "${I18n.getString("termora.settings.ssh.fido2.operations")}: $supportedOps"
+        }
+        if (cap.apiDetail.isNotBlank()) {
+            parts += cap.apiDetail
+        }
+        return parts.joinToString(" | ")
+    }
+
+    private fun refreshFido2Capabilities() {
+        fido2RefreshBtn.isEnabled = false
+        fido2RefreshBtn.text = I18n.getString("termora.settings.ssh.fido2.checking")
+        object : SwingWorker<List<Fido2ProviderCapabilities>, Unit>() {
+            override fun doInBackground(): List<Fido2ProviderCapabilities> {
+                return Fido2Service.getInstance().probeAll(forceRefresh = true)
+            }
+
+            override fun done() {
+                fido2RefreshBtn.isEnabled = true
+                fido2RefreshBtn.text = I18n.getString("termora.settings.ssh.fido2.refresh")
+                runCatching { get() }.onSuccess(::renderFido2Capabilities)
+            }
+        }.execute()
     }
 
     private fun initEvents() {
@@ -112,6 +248,9 @@ internal class SshSettingsOption : JPanel(BorderLayout()), OptionsPane.Option {
                     }
                 }
             })
+        }
+        fido2RefreshBtn.addActionListener {
+            refreshFido2Capabilities()
         }
     }
 

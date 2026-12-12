@@ -219,4 +219,72 @@ class SshConnectionStatusTest {
         assertFalse(message.contains("2,222"))
         assertFalse(message.contains("54321"))
     }
+
+    /**
+     * 验证等待 SSH Agent 签名状态日志文案正确读取国际化词条，并与直连及跳板前缀、时间戳拼接一致。
+     */
+    @Test
+    @DisplayName("连接状态-等待 SSH Agent 签名日志包含本地化文案与链路前缀")
+    fun testAgentSigningStatusLineIncludesLocalizedMessageAndHopPrefix() {
+        val ts = LocalTime.of(14, 5, 33, 789_000_000)
+        val expectedMessage = I18n.getString("termora.ssh.connection.agent-signing")
+        assertTrue(expectedMessage.isNotBlank())
+        assertEquals(expectedMessage, sshAgentSigningMessage())
+
+        val directLine = formatSshConnectionStatusLine(
+            sshAgentSigningMessage(),
+            SshClients.ConnectionHop.Direct,
+            ts,
+        )
+        assertEquals("[14:05:33.789] [SSH] $expectedMessage", directLine)
+
+        val jumpHop = SshClients.ConnectionHop(isJumpHost = true, jumpIndex = 1, jumpTotal = 2)
+        val jumpLine = formatSshConnectionStatusLine(sshAgentSigningMessage(), jumpHop, ts)
+        assertEquals(
+            "[14:05:33.789] ${sshConnectionPrefix(jumpHop)} $expectedMessage",
+            jumpLine,
+        )
+
+        val host = Host(name = "prod", protocol = "SSH", host = "prod.internal", port = 22)
+        val progress = SshClients.ConnectionProgress(
+            stage = SshClients.ConnectionStage.AgentSigning,
+            host = host,
+            hop = jumpHop,
+        )
+        assertEquals(SshClients.ConnectionStage.AgentSigning, progress.stage)
+    }
+
+    /**
+     * 验证等待硬件安全密钥验证状态日志文案正确读取国际化词条，并与直连及跳板前缀、时间戳拼接一致。
+     */
+    @Test
+    @DisplayName("连接状态-等待安全密钥验证日志包含本地化文案与链路前缀")
+    fun testSecurityKeySigningStatusLineIncludesLocalizedMessageAndHopPrefix() {
+        val ts = LocalTime.of(16, 20, 11, 123_000_000)
+        val expectedMessage = I18n.getString("termora.ssh.connection.sk-signing")
+        assertTrue(expectedMessage.isNotBlank())
+        assertEquals(expectedMessage, sshSecurityKeySigningMessage())
+
+        val directLine = formatSshConnectionStatusLine(
+            sshSecurityKeySigningMessage(),
+            SshClients.ConnectionHop.Direct,
+            ts,
+        )
+        assertEquals("[16:20:11.123] [SSH] $expectedMessage", directLine)
+
+        val jumpHop = SshClients.ConnectionHop(isJumpHost = true, jumpIndex = 2, jumpTotal = 2)
+        val jumpLine = formatSshConnectionStatusLine(sshSecurityKeySigningMessage(), jumpHop, ts)
+        assertEquals(
+            "[16:20:11.123] ${sshConnectionPrefix(jumpHop)} $expectedMessage",
+            jumpLine,
+        )
+
+        val host = Host(name = "prod", protocol = "SSH", host = "prod.internal", port = 22)
+        val progress = SshClients.ConnectionProgress(
+            stage = SshClients.ConnectionStage.SecurityKeySigning,
+            host = host,
+            hop = jumpHop,
+        )
+        assertEquals(SshClients.ConnectionStage.SecurityKeySigning, progress.stage)
+    }
 }

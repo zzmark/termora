@@ -4,6 +4,7 @@ import app.termora.AES.decodeBase64
 import app.termora.RSA
 import app.termora.ssh.mldsa.MlDsa44Ed25519PrivateKey
 import app.termora.ssh.mldsa.MlDsa44Ed25519PublicKey
+import app.termora.ssh.sk.SshSkKeys
 import org.apache.sshd.common.config.keys.impl.ECDSAPublicKeyEntryDecoder
 import org.apache.sshd.common.keyprovider.AbstractResourceKeyPairProvider
 import org.apache.sshd.common.session.SessionContext
@@ -24,6 +25,7 @@ class OhKeyPairKeyPairProvider(private val id: String) : AbstractResourceKeyPair
         private val cache = ConcurrentHashMap<String, Key>()
 
         fun generateKeyPair(ohKeyPair: OhKeyPair): KeyPair {
+            val expectedSkKeyType = SshSkKeys.toSshKeyTypeFromOhKeyPairType(ohKeyPair.type)
             val publicKey = cache.getOrPut(ohKeyPair.publicKey) {
                 when (ohKeyPair.type) {
                     OhKeyPair.TYPE_RSA -> RSA.generatePublic(ohKeyPair.publicKey.decodeBase64())
@@ -33,6 +35,8 @@ class OhKeyPairKeyPairProvider(private val id: String) : AbstractResourceKeyPair
                     OhKeyPair.TYPE_ECDSA_SHA2_NISTP521 -> ECDSAPublicKeyEntryDecoder.INSTANCE.generatePublicKey(X509EncodedKeySpec(ohKeyPair.publicKey.decodeBase64()))
 
                     OhKeyPair.TYPE_MLDSA44_ED25519 -> MlDsa44Ed25519PublicKey(ohKeyPair.publicKey.decodeBase64())
+                    OhKeyPair.TYPE_ED25519_SK,
+                    OhKeyPair.TYPE_ECDSA_SK -> SshSkKeys.decodePublicKey(ohKeyPair.publicKey.decodeBase64(), expectedSkKeyType)
                     else -> throw UnsupportedOperationException("${ohKeyPair.type} is not supported")
                 }
             } as PublicKey
@@ -46,6 +50,8 @@ class OhKeyPairKeyPairProvider(private val id: String) : AbstractResourceKeyPair
                     OhKeyPair.TYPE_ECDSA_SHA2_NISTP521 -> ECDSAPublicKeyEntryDecoder.INSTANCE.generatePrivateKey(PKCS8EncodedKeySpec(ohKeyPair.privateKey.decodeBase64()))
 
                     OhKeyPair.TYPE_MLDSA44_ED25519 -> MlDsa44Ed25519PrivateKey(ohKeyPair.privateKey.decodeBase64())
+                    OhKeyPair.TYPE_ED25519_SK,
+                    OhKeyPair.TYPE_ECDSA_SK -> SshSkKeys.decodePrivateKey(ohKeyPair.privateKey.decodeBase64(), expectedSkKeyType)
                     else -> throw UnsupportedOperationException("${ohKeyPair.type} is not supported")
                 }
             } as PrivateKey

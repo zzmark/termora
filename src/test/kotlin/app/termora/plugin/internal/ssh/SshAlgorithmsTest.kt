@@ -5,6 +5,8 @@ import app.termora.AuthenticationType
 import app.termora.Host
 import app.termora.Options
 import app.termora.ssh.SshExtensions
+import app.termora.ssh.sk.SshSkKeys
+import app.termora.ssh.sk.SshSkSignatures
 import org.apache.sshd.client.ClientBuilder
 import org.apache.sshd.common.kex.BuiltinDHFactories
 import org.apache.sshd.common.kex.KexProposalOption
@@ -446,6 +448,22 @@ class SshAlgorithmsTest {
         assertFalse(SshAlgorithms.isPubKeyAuthWarningAlgorithm("rsa-sha2-256"))
         assertFalse(SshAlgorithms.isPubKeyAuthWarningAlgorithm("ssh-ed25519"))
         assertFalse(SshAlgorithms.isPubKeyAuthWarningAlgorithm("ssh-dss"))
+    }
+
+    /**
+     * 验证 `pubKeyAuthFactories` 将 `sk-ssh-ed25519@openssh.com` 与 `sk-ecdsa-sha2-nistp256@openssh.com`
+     * 替换为客户端硬件签名工厂，同时 `defaultHostKeyFactories` 不受影响。
+     */
+    @Test
+    @DisplayName("算法策略-客户端公钥认证注入 SK 签名工厂且不改变 HostKey 默认策略")
+    fun testPubKeyAuthFactoriesUseSkClientSignersWithoutAlteringHostKeys() {
+        val pubKeyFactories = SshAlgorithms.pubKeyAuthFactories().associateBy { it.name }
+        assertEquals(SshSkSignatures.ED25519_SK_FACTORY, pubKeyFactories[SshSkKeys.KEY_TYPE_ED25519_SK])
+        assertEquals(SshSkSignatures.ECDSA_SK_FACTORY, pubKeyFactories[SshSkKeys.KEY_TYPE_ECDSA_SK])
+
+        val hostKeyDefaults = SshAlgorithms.defaultHostKeyFactories()
+        assertFalse(SshSkSignatures.ED25519_SK_FACTORY in hostKeyDefaults)
+        assertFalse(SshSkSignatures.ECDSA_SK_FACTORY in hostKeyDefaults)
     }
 
     private fun defaultPoliciesExcept(excluded: SshAlgorithmCategory): Map<String, String> {
