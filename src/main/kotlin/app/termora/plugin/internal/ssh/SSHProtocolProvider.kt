@@ -44,5 +44,12 @@ internal class SSHProtocolProvider private constructor() : GenericProtocolProvid
         }
     }
 
+    override fun testConnectionReport(requester: ProtocolTestRequest): (() -> Unit) {
+        val report = runSshConnectionTest(requester.host, requester.owner)
+        return {
+            SshConnectionTestReportDialog(requester.owner, report).isVisible = true
+        }
+    }
+
     override fun ordered() = Int.MIN_VALUE
 }

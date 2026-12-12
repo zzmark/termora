@@ -4,8 +4,7 @@ import org.apache.commons.lang3.LocaleUtils
 import org.junit.jupiter.api.DisplayName
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
-import java.util.Properties
-import java.util.ResourceBundle
+import java.util.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -150,6 +149,35 @@ class I18nTest {
             "termora.visual-window.connection-information.copy-value",
             "termora.visual-window.connection-information.copy-all",
             "termora.visual-window.connection-information.refresh",
+        )
+        assertKeysPresentInBundles(coreBundles, keys)
+    }
+
+    /**
+     * 校验 SSH 测试连接报告弹窗词条在默认与繁简体核心语言包中完整存在。
+     */
+    @Test
+    @DisplayName("国际化-SSH 测试连接报告词条在默认与繁简体语言包中完整存在")
+    fun testSshTestReportI18nKeysExistAcrossCoreBundles() {
+        val keys = listOf(
+            "termora.ssh.test-report.title",
+            "termora.ssh.test-report.failed",
+            "termora.ssh.test-report.target",
+            "termora.ssh.test-report.status.success",
+            "termora.ssh.test-report.status.failed",
+            "termora.ssh.test-report.status.skipped",
+            "termora.ssh.test-report.step.proxy",
+            "termora.ssh.test-report.step.connect",
+            "termora.ssh.test-report.step.handshake",
+            "termora.ssh.test-report.step.auth",
+            "termora.ssh.test-report.auth.server-methods",
+            "termora.ssh.test-report.step.forwarding",
+            "termora.ssh.test-report.detail.via-proxy",
+            "termora.ssh.test-report.detail.via-jump",
+            "termora.ssh.test-report.detail.proxy-skipped-jump",
+            "termora.ssh.test-report.detail.proxy-skipped-loopback",
+            "termora.ssh.test-report.algorithms.show",
+            "termora.ssh.test-report.algorithms.hide",
         )
         assertKeysPresentInBundles(coreBundles, keys)
     }

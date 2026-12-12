@@ -23,15 +23,19 @@ import org.apache.sshd.client.channel.ClientChannelEvent
 import org.apache.sshd.client.config.hosts.HostConfigEntry
 import org.apache.sshd.client.config.hosts.HostConfigEntryResolver
 import org.apache.sshd.client.config.hosts.KnownHostEntry
+import org.apache.sshd.client.future.AuthFuture
 import org.apache.sshd.client.keyverifier.KnownHostsServerKeyVerifier
 import org.apache.sshd.client.keyverifier.ModifiedServerKeyAcceptor
 import org.apache.sshd.client.keyverifier.ServerKeyVerifier
 import org.apache.sshd.client.session.ClientProxyConnector
 import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.client.session.ClientSessionImpl
+import org.apache.sshd.client.session.ClientUserAuthService
+import org.apache.sshd.client.session.ClientUserAuthServiceFactory
 import org.apache.sshd.client.session.SessionFactory
 import org.apache.sshd.common.AttributeRepository
 import org.apache.sshd.common.NamedFactory
+import org.apache.sshd.common.Service
 import org.apache.sshd.common.SshException
 import org.apache.sshd.common.channel.ChannelFactory
 import org.apache.sshd.common.channel.PtyChannelConfiguration
@@ -222,6 +226,7 @@ object SshClients {
 
     val CONNECTION_CHAIN_KEY = AttributeRepository.AttributeKey<ConnectionChainInfo>()
     val HOST_KEY = AttributeRepository.AttributeKey<Host>()
+    internal val SERVER_AUTH_METHODS_KEY = AttributeRepository.AttributeKey<List<String>>()
     private val KEX_FAILURE = AttributeRepository.AttributeKey<Throwable>()
     private val KEX_CLIENT_PROPOSAL_REPORTER =
         AttributeRepository.AttributeKey<(Map<KexProposalOption, String>) -> Unit>()
@@ -230,6 +235,11 @@ object SshClients {
 
     private val hostManager get() = HostManager.Companion.getInstance()
     private val log by lazy { LoggerFactory.getLogger(SshClients::class.java) }
+
+    private fun findSavedHost(id: String): Host? {
+        if (id.isBlank() || DatabaseManager.getInstanceOrNull() == null) return null
+        return hostManager.getHost(id)
+    }
 
     /**
      * 打开一个 Shell
@@ -304,13 +314,27 @@ object SshClients {
         host: Host,
         client: SshClient,
         progressListener: ConnectionProgressListener = ConnectionProgressListener {},
+    ): ClientSession = openSessionWithJumpHostResolver(host, client, progressListener, ::findSavedHost)
+
+    internal fun openSessionWithJumpHostResolver(
+        host: Host,
+        client: SshClient,
+        progressListener: ConnectionProgressListener = ConnectionProgressListener {},
+        jumpHostResolver: (String) -> Host? = ::findSavedHost,
+        promptOnAuthFailure: Boolean = true,
     ): ClientSession {
-        val h = hostManager.getHost(host.id) ?: host
+        val h = findSavedHost(host.id) ?: host
 
         // 如果没有跳板机直接连接
         if (h.options.jumpHosts.isEmpty()) {
             val hop = connectionHopForIndex(0, 0, h, null)
-            val session = doOpenSession(h, client, hop = hop, progressListener = progressListener)
+            val session = doOpenSession(
+                h,
+                client,
+                hop = hop,
+                progressListener = progressListener,
+                promptOnAuthFailure = promptOnAuthFailure,
+            )
             session.setAttribute(
                 CONNECTION_CHAIN_KEY,
                 ConnectionChainInfo(
@@ -329,9 +353,8 @@ object SshClients {
         }
 
         val jumpHosts = mutableListOf<Host>()
-        val hosts = HostManager.Companion.getInstance().hosts().associateBy { it.id }
         for (jumpHostId in h.options.jumpHosts) {
-            val e = hosts[jumpHostId]
+            val e = jumpHostResolver(jumpHostId)
             if (e == null) {
                 if (log.isWarnEnabled) {
                     log.warn("Failed to find jump host: $jumpHostId")
@@ -355,7 +378,7 @@ object SshClients {
             val currentHost = dialOverride?.let { originalHost.copy(host = it.hostName, port = it.port) } ?: originalHost
             val hop = connectionHopForIndex(i, jumpTotal, originalHost, previousJumpHostName)
             val proxy = resolveConnectionProxy(currentHost, currentHost.host, hop.viaJumpHost != null)
-            val session = doOpenSession(currentHost, client, i != 0, hop, progressListener)
+            val session = doOpenSession(currentHost, client, i != 0, hop, progressListener, promptOnAuthFailure)
             sessions.add(session)
 
             var localForwardAddress: String? = null
@@ -468,6 +491,7 @@ object SshClients {
         middleware: Boolean = false,
         hop: ConnectionHop = ConnectionHop(targetHost = host.host, targetPort = host.port),
         progressListener: ConnectionProgressListener = ConnectionProgressListener {},
+        promptOnAuthFailure: Boolean = true,
     ): ClientSession {
         val entry = HostConfigEntry()
         entry.port = host.port
@@ -508,6 +532,7 @@ object SshClients {
             )
         )
         val connectionListener = ConnectionSessionListener(host, hop, progressListener)
+        (client as? MyJGitSshClient)?.registerHost(host)
         client.addSessionListener(connectionListener)
         val session = try {
             client.connect(entry).verify(timeout).session
@@ -619,6 +644,7 @@ object SshClients {
             }
         } catch (e: Exception) {
             if (e !is SshException || e.disconnectCode != org.apache.sshd.common.SshConstants.SSH2_DISCONNECT_NO_MORE_AUTH_METHODS_AVAILABLE) throw e
+            if (!promptOnAuthFailure) throw e
             val owner = client.properties["owner"] as Window? ?: throw e
             val askUserInfo = ask(host, entry, owner) ?: throw e
             if (askUserInfo.authentication.type == AuthenticationType.No) throw e
@@ -626,7 +652,7 @@ object SshClients {
                 host.copy(
                     authentication = askUserInfo.authentication,
                     username = askUserInfo.username
-                ), client, middleware, hop, progressListener
+                ), client, middleware, hop, progressListener, promptOnAuthFailure
             )
         }
 
@@ -816,7 +842,7 @@ object SshClients {
     }
 
     fun openClient(host: Host, owner: Window, enableForwarding: Boolean = false): SshClient {
-        val h = hostManager.getHost(host.id) ?: host
+        val h = findSavedHost(host.id) ?: host
         val client = openClient(
             h,
             enableForwarding,
@@ -872,6 +898,9 @@ object SshClients {
         builder.channelFactories(channelFactories)
 
         val sshClient = builder.build() as JGitSshClient
+        sshClient.serviceFactories = (sshClient.serviceFactories ?: SshClient.DEFAULT_SERVICE_FACTORIES).map { factory ->
+            if (factory is ClientUserAuthServiceFactory) TrackingClientUserAuthServiceFactory else factory
+        }
         sshClient.userAuthFactories = (sshClient.userAuthFactories ?: SshClient.DEFAULT_USER_AUTH_FACTORIES).map { factory ->
             if (factory.name == UserAuthPublicKeyFactory.NAME) {
                 PolicyUserAuthPublicKeyFactory(SshAlgorithms.pubKeyAuthFactories())
@@ -1121,6 +1150,18 @@ object SshClients {
 
         private val sshClient = this
         private val clientProxyConnectors = ConcurrentHashMap<String, ClientProxyConnector>()
+        private val hostsById = ConcurrentHashMap<String, Host>()
+
+        fun registerHost(host: Host) {
+            if (host.id.isNotBlank()) {
+                hostsById[host.id] = host
+            }
+        }
+
+        fun findHost(id: String): Host? {
+            if (id.isBlank()) return null
+            return hostsById[id]
+        }
 
 
         override fun createConnector(): IoConnector {
@@ -1226,8 +1267,9 @@ object SshClients {
                 var tAddress = targetAddress
                 val entry = context?.getAttribute(HOST_CONFIG_ENTRY)
                 if (entry != null) {
-                    val host = hostManager.getHost(entry.getProperty("Host") ?: StringUtils.EMPTY)
-                    if (host != null) {
+                    val hostId = entry.getProperty("Host") ?: StringUtils.EMPTY
+                    val host = sshClient.findHost(hostId) ?: findSavedHost(hostId)
+                    if (host != null && entry.getProperty("Middleware")?.toBoolean() != true) {
                         tAddress = configureProxy(entry, host, tAddress)
                     }
                 }
@@ -1256,6 +1298,24 @@ object SshClients {
         }
 
 
+    }
+
+    private class TrackingClientUserAuthService(session: Session) : ClientUserAuthService(session) {
+        override fun tryNext(cmd: Int, authFuture: AuthFuture) {
+            val methods = serverMethods
+                ?.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+                ?.distinct()
+            if (!methods.isNullOrEmpty()) {
+                clientSession.setAttribute(SERVER_AUTH_METHODS_KEY, methods)
+            }
+            super.tryNext(cmd, authFuture)
+        }
+    }
+
+    private object TrackingClientUserAuthServiceFactory : ClientUserAuthServiceFactory() {
+        override fun create(session: Session): Service {
+            return TrackingClientUserAuthService(session)
+        }
     }
 
 }

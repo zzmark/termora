@@ -66,12 +66,17 @@
 | Debug 关闭 | 带时间戳的连接阶段、代理状态、跳板阶段与转发提示；KEX 失败时直接打印具体原因（例如 `Unable to negotiate key exchange...`） | 双方完整算法候选列表 |
 | Debug 开启 | 额外输出客户端/服务端完整 `KEXINIT` 提议、最终协商结果、当前配置认证方式及通道/转发细节 | 密码（含代理密码）、私钥内容或 Agent 凭据 |
 
-### 连接信息浮窗
+### 连接信息浮窗与测试连接报告
 
 SSH 终端右上角浮动工具栏在「系统信息」旁提供「连接信息」按钮（`ConnectionInfoVisualWindow`，自动记忆开关与窗口位置）：
 
 - **展示内容**：目标主机、远端 SSH 版本、五类协商算法（密钥交换算法、主机密钥类型、加密算法、MAC 算法、压缩算法；C2S 与 S2C 一致时合并展示，不同步时分别列出）、会话数（`SshSessionPool` 共享引用与当前活跃非探针 SSH 通道数，使用跳板时附带链路会话总数）、代理状态（是否通过代理、协议类型及 `[用户名@]主机:端口`，绝不展示密码）以及跳板机汇总与每跳独立明细（连接状态、服务器版本、每跳代理状态、本地端口转发端点、五类协商算法与活跃通道数）。
 - **数据来源与操作**：全部直接读取本地 MINA `ClientSession` 与 `SshSessionPool` 元数据（零远端命令开销），支持事件驱动与每 2 秒自动刷新、手动刷新以及右上角或表格右键菜单「复制值 / 复制全部」。
+
+在主机设置弹窗（`NewHostDialogV2`）点击「测试连接」时，`SSHProtocolProvider.testConnectionReport` 会基于当前弹窗临时配置执行测试并弹出分级连接报告（`SshConnectionTestReportDialog`）：
+
+- **未保存主机代理生效**：`MyJGitSshClient` 与 `MyIoConnector` 优先按当前会话注册的 `Host` 配置走 HTTP/SOCKS5 代理，再回退数据库记录；新建或修改未保存的代理设置在测试连接时同样生效（跳板转发与 `127.0.0.1` 回环目标仍按规则跳过）。
+- **逐跳与分步展示**：按连接顺序自上而下展示；配置代理时显示「代理连接」（未配置则省略），存在跳板机时逐条展示每个跳板节点（包含「端口转发」步，默认折叠，失败时自动展开）与目标主机节点，并支持在「SSH 握手与协商」步内联展开五类协商算法明细；测试连接认证失败直接写入报告，不弹出交互重输认证框，并在服务端返回允许方式列表时附带提示服务端支持的认证方式。
 
 ### 持久化与 MINA 升级兼容
 
@@ -90,11 +95,12 @@ SSH 终端右上角浮动工具栏在「系统信息」旁提供「连接信息�
 | `SshAlgorithms.kt` / `SshAgentConfiguration.kt` / `SshAlgorithmWarningDialog.kt` | MINA 目录、三层算法/Agent 解析与回退、客户端公钥认证策略（排除 `ssh-dss` 并前置现代算法）、规范化与两类场景各自独立的弱算法确认框 |
 | `SshExtensions.kt` / `mldsa/MlDsa44Ed25519.kt` / `src/main/java/org/apache/sshd/` | 启动统一扩展注册入口（`app.termora.ssh.SshExtensions`）、`app.termora.ssh.mldsa` 下的 `ssh-mldsa44-ed25519` 密码原语/OpenSSH 编解码/签名工厂，以及 `sshd-common` 3 个最小扩展补丁（`Buffer`、`BufferPublicKeyParser`、`KeyUtils`） |
 | `SshClients.kt` / `SshPublicKeyAuthentication.kt` / `SSHTerminalTab.kt` / `SFTPPtyTerminalTab.kt` | 算法工厂注入、默认主机密钥顺序对齐、`PolicyUserAuthPublicKeyFactory` 公钥认证策略与签名前弱算法拦截、握手事件监听、失败根因捕获与阶段输出 |
+| `SshConnectionTestReport.kt` / `SshConnectionTestReportDialog.kt` / `SSHProtocolProvider.kt` / `NewHostDialogV2.kt` | 临时主机代理注册与查找回退、SSH 测试连接阶段记录与分级测试报告弹窗 |
 | `KeyPairImport.kt` / `KeyManagerPanel.kt` / `OhKeyPair.kt` | 密钥对导入转换与公私钥一致性校验（含 Bouncy Castle 校验 ECDSA 曲线点）、密钥管理界面与 `OhKeyPair` 类型常量 |
 | `OpenSshCompatibilityIntegrationTest.kt` / `SSHDFactory.kt` / `src/test/resources/sshd/{name}/` | 由 `SSHDFactory` 自动发现 `src/test/resources/sshd/{name}/Dockerfile`（当前含 `alpine-openssh-9.6` / `alpine-openssh-10.6`），通过 `@TestFactory` 验证真实握手、`known_hosts`、双向公钥认证与向下兼容 |
 
 ```powershell
-.\gradlew.bat :test --tests app.termora.plugin.internal.ssh.SshAlgorithmsTest --tests app.termora.plugin.internal.ssh.SshClientsTest --tests app.termora.plugin.internal.ssh.SshAgentConfigurationTest --tests app.termora.plugin.internal.ssh.SshConnectionStatusTest --tests app.termora.I18nTest
+.\gradlew.bat :test --tests app.termora.plugin.internal.ssh.SshAlgorithmsTest --tests app.termora.plugin.internal.ssh.SshClientsTest --tests app.termora.plugin.internal.ssh.SshAgentConfigurationTest --tests app.termora.plugin.internal.ssh.SshConnectionStatusTest --tests app.termora.plugin.internal.ssh.SshConnectionTestReportTest --tests app.termora.I18nTest
 .\gradlew.bat :test --tests app.termora.ssh.mldsa.MlDsa44Ed25519Test --tests app.termora.keymgr.KeyImportValidationTest --tests app.termora.KeyUtilsTest --tests app.termora.masterpassword.SshAgentSignerTest
 .\gradlew.bat :test --tests app.termora.transfer.internal.sftp.SFTPIntegrationTest --tests app.termora.plugin.internal.ssh.SshSystemMonitorIntegrationTest --tests app.termora.plugin.internal.ssh.OpenSshCompatibilityIntegrationTest
 ```

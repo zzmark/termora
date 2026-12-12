@@ -1,12 +1,7 @@
 package app.termora.plugin.internal.ssh
 
-import app.termora.Authentication
-import app.termora.AuthenticationType
-import app.termora.Host
-import app.termora.I18n
-import app.termora.Options
+import app.termora.*
 import app.termora.Proxy
-import app.termora.ProxyType
 import app.termora.ssh.SshExtensions
 import app.termora.ssh.mldsa.MlDsa44Ed25519
 import org.apache.sshd.client.ClientBuilder
@@ -39,31 +34,18 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import java.io.IOException
 import java.io.OutputStream
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.ServerSocket
-import java.net.Socket
-import java.net.SocketAddress
+import java.net.*
 import java.nio.charset.StandardCharsets
 import java.security.KeyPairGenerator
 import java.time.Duration
-import java.util.Base64
-import java.util.EnumSet
+import java.util.*
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
-import kotlin.test.assertContentEquals
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import kotlin.test.*
 
 @Timeout(30, unit = TimeUnit.SECONDS)
 class SshClientsTest {
@@ -375,6 +357,52 @@ class SshClientsTest {
                         assertTrue(ClientSession.ClientSessionEvent.CLOSED in events)
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * 验证未入库临时 `Host`（随机 ID）经真实 `SshClients.openClient` + `SshClients.openSession` 连接时仍能正确读取并经由配置的代理发起 CONNECT 建连。
+     */
+    @Test
+    @DisplayName("SSH 客户端-未入库临时主机连接仍生效 HTTP 代理")
+    fun testOpenClientAndOpenSessionRespectProxyForUnsavedHost() {
+        startTestSshServer(enableForwarding = false).use { sshd ->
+            FakeHttpProxy(
+                targetPort = sshd.port,
+                requireAuth = true,
+                expectedBasicAuth = "Basic " + Base64.getEncoder().encodeToString("alice:p@ss:123".toByteArray(StandardCharsets.UTF_8)),
+            ).use { authProxy ->
+                val unsavedHost = Host(
+                    name = "unsaved-http-proxy",
+                    protocol = "SSH",
+                    host = "remote-only.internal",
+                    port = 2222,
+                    username = "test",
+                    authentication = Authentication.No.copy(
+                        type = AuthenticationType.Password,
+                        password = "secret",
+                    ),
+                    proxy = Proxy(
+                        type = ProxyType.HTTP,
+                        host = "127.0.0.1",
+                        port = authProxy.address.port,
+                        authenticationType = AuthenticationType.Password,
+                        username = "alice",
+                        password = "p@ss:123",
+                    ),
+                )
+
+                SshClients.openClient(unsavedHost).use { client ->
+                    client.serverKeyVerifier = AcceptAllServerKeyVerifier.INSTANCE
+                    SshClients.openSession(unsavedHost, client).use { session ->
+                        assertTrue(session.isOpen)
+                        assertTrue(session.isAuthenticated)
+                    }
+                }
+
+                assertTrue(authProxy.connectLatch.await(2, TimeUnit.SECONDS))
+                assertEquals("CONNECT remote-only.internal:2222 HTTP/1.1", authProxy.headers.first())
             }
         }
     }

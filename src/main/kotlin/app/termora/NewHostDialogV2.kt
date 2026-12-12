@@ -1,10 +1,8 @@
 package app.termora
 
 import app.termora.account.AccountOwner
-import app.termora.account.TeamRole
 import app.termora.actions.AnAction
 import app.termora.actions.AnActionEvent
-import app.termora.database.OwnerType
 import app.termora.protocol.*
 import app.termora.transfer.ScaleIcon
 import com.formdev.flatlaf.extras.components.FlatToolBar
@@ -15,11 +13,9 @@ import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
 import org.apache.commons.lang3.StringUtils
 import org.apache.commons.lang3.exception.ExceptionUtils
-import org.jdesktop.swingx.SwingXUtilities
 import java.awt.BorderLayout
 import java.awt.CardLayout
 import java.awt.Dimension
-import java.awt.Graphics
 import java.awt.Window
 import javax.swing.*
 
@@ -199,36 +195,43 @@ class NewHostDialogV2(
 
                 swingCoroutineScope.launch(Dispatchers.IO) {
                     // 因为测试连接的时候从数据库读取会导致失效，所以这里生成随机ID
-                    testConnection(provider, host)
-                    withContext(Dispatchers.Swing) {
-                        putValue(NAME, I18n.getString("termora.new-host.test-connection"))
-                        isEnabled = true
+                    var showResult: (() -> Unit)? = null
+                    try {
+                        showResult = testConnection(provider, host)
+                    } finally {
+                        withContext(Dispatchers.Swing) {
+                            putValue(NAME, I18n.getString("termora.new-host.test-connection"))
+                            isEnabled = true
+                            showResult?.invoke()
+                        }
                     }
                 }
             }
         }
     }
 
-    private suspend fun testConnection(tester: ProtocolTester, host: Host) {
-        try {
+    private fun testConnection(tester: ProtocolTester, host: Host): () -> Unit {
+        return try {
             val request = ProtocolTestRequest(host = host, owner = this)
-            if (tester.canTestConnection(request))
-                tester.testConnection(request)
+            if (tester.canTestConnection(request)) {
+                val showReport = tester.testConnectionReport(request)
+                if (showReport != null) {
+                    return showReport
+                }
+            }
+            {
+                OptionPane.showMessageDialog(
+                    owner,
+                    I18n.getString("termora.new-host.test-connection-successful")
+                )
+            }
         } catch (e: Exception) {
-            withContext(Dispatchers.Swing) {
+            {
                 OptionPane.showMessageDialog(
                     owner, ExceptionUtils.getMessage(e),
                     messageType = JOptionPane.ERROR_MESSAGE
                 )
             }
-            return
-        }
-
-        withContext(Dispatchers.Swing) {
-            OptionPane.showMessageDialog(
-                owner,
-                I18n.getString("termora.new-host.test-connection-successful")
-            )
         }
     }
 
