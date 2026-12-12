@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -lt 1 ]; then
+  echo "错误：缺少提交信息文件路径参数。" >&2
+  exit 1
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+validator="$repo_root/scripts/validate-commit-msg.py"
+
+if [ ! -f "$validator" ]; then
+  echo "错误：未找到提交校验脚本 $validator" >&2
+  exit 1
+fi
+
+py=""
+for candidate in python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    if "$candidate" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)" >/dev/null 2>&1; then
+      py="$candidate"
+      break
+    fi
+  fi
+done
+
+if [ -z "$py" ]; then
+  echo "错误：未找到可用的 Python 3.8+ 解释器来校验提交信息。" >&2
+  exit 1
+fi
+
+exec "$py" -B "$validator" "$1"

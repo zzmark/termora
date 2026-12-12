@@ -35,8 +35,31 @@
 ## GitHub Actions 发版
 
 - 发版流水线位于 [`.github/workflows/release.yml`](../../.github/workflows/release.yml)，监听 `*.*.*-r*` 版本标签（也支持手动 `workflow_dispatch` 仅构建产物）。
-- CI 当前仅构建 Windows x64 便携 ZIP（`windows-2022`）；标签触发时会校验标签名与根目录 `VERSION` 一致，构建完成后自动创建 GitHub Release 并附带安装包。
+- CI 当前仅构建 Windows x64 便携 ZIP（`windows-2022`）；标签触发时会校验标签名与根目录 `VERSION` 一致，构建完成后自动生成中文版本说明并创建或更新 GitHub Release（若同名 Release 已存在且正文非空，补充上传产物时保留原有正文）。
 - macOS（arm64/Intel）、Windows ARM 与 Linux 保留本地脚本及 Gradle 打包能力，暂不在 GitHub Actions 中构建。
+
+### 中文版本说明自动生成
+
+`publish-release` 阶段通过 [`scripts/generate-release-notes.py`](../../scripts/generate-release-notes.py) 统计上一 `*.*.*-r*` 版本标签至当前发布标签间的非合并提交，严格按 Conventional Commits 1.0.0 规范生成兼容 GitHub Release 与内置更新弹窗的 Markdown 说明（空分类自动省略，条目按 `- **模块**：说明` 展示并按模块与名称排序），并在存在上一标签时附加完整变更对比链接：
+
+| 分类标题 | 收录规则 |
+| --- | --- |
+| `⚠️ 破坏性变更` | 提交头含 `!` 标记，或正文含全大写 `BREAKING CHANGE: ` / `BREAKING-CHANGE: ` Footer |
+| `⭐ 新增功能` | `feat` |
+| `⚡ 优化与性能` | `improve` / `perf` |
+| `🐞 问题修复` | `fix` |
+| `🔨 依赖升级` | `chore(deps)`、`chore(deps-dev)`、`build(deps)`、`build(deps-dev)`（含 Dependabot `bump ... from ... to ...`） |
+
+- **提交粒度与 Hook 校验**：仓库遵循 Conventional Commits 1.0.0 与单一职责（具体规则、12 个允许类型与模块命名见 [`AGENTS.md`](../../AGENTS.md#文档与提交约定)）；[`.github/dependabot.yml`](../../.github/dependabot.yml) 已配置为输出 `chore(deps)`。本地可通过 `git config core.hooksPath .githooks` 启用提交前格式校验。
+- **忽略提交**：`refactor`、`docs`、`test`、`ci`、非依赖 `chore`/`build`、`style`、`revert` 及不符合规范的提交不列入变更列表；若 5 类均无命中提交，输出兜底文案。
+- **本地预览与校验**：
+
+```sh
+python3 scripts/generate-release-notes.py --tag <tag>
+python3 scripts/validate-commit-msg.py <commit-msg-file>
+```
+
+省略 `--tag` 时默认以当前 `HEAD` 预览；Windows 环境将 `python3` 替换为 `python`。
 
 ## 本地运行与测试
 

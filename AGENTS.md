@@ -11,7 +11,8 @@
 | `src/main/resources/` | 图标资源、`scripts/system-status.sh` 与 `i18n/messages*.properties` |
 | `src/test/kotlin/`、`src/test/resources/` | JUnit 5 + Kotlin Test 单测及 Testcontainers Dockerfile（如 `sshd/`） |
 | `plugins/` | 保留的自定义插件目录（已移除上游受限许可的 14 个内置插件），接入方式见 [`plugins/README.md`](plugins/README.md) |
-| `scripts/` | macOS 内置 FreeRDP 3.34.1 编译、打包脚本、源码补丁与许可文件 |
+| `.githooks/` | 本地 Git Hook（`commit-msg` 校验 Conventional Commits 1.0.0 规范） |
+| `scripts/` | macOS 内置 FreeRDP 3.34.1 编译与打包脚本、源码补丁、许可文件，以及版本说明生成与提交校验脚本（`conventional_commits.py`、`validate-commit-msg.py`、`generate-release-notes.py`） |
 | `tools/startup/` | Windows ZIP 冷启动测量脚本（`Measure-TermoraStartup.ps1`） |
 | `docs/` | 文档中心（`README.md`、`fork-diff.md`、`features/`、`development/`） |
 | `build.gradle.kts`、`gradle/libs.versions.toml`、`THIRDPARTY`、`VERSION`、`build.ps1`、`build.sh` | Gradle 构建脚本、共享依赖版本、第三方许可清单、构建版本号及各平台打包脚本 |
@@ -54,4 +55,12 @@
   - **主要新功能或面向用户的发行变更**：同步更新 [`README.md`](README.md)（保持一句话摘要与文档链接，不写入构建与内部工程细节）。
   - **目录结构、构建规则或关键约束变更**：同步更新本文件（`AGENTS.md`）。
   - **纯内部重构或测试补充**（不改变功能、配置、行为与工程约束）：无需额外改写文档。
-- **提交信息**：沿用本分支中文 Conventional Commit 格式，例如 `feat: 模块 - 简要说明`、`fix: 模块 - 简要说明`、`chore: 模块 - 简要说明`。
+- **提交规范（Conventional Commits 1.0.0 + 原子提交）**：
+  - **仓库优先级**：本仓库优先采用 [Conventional Commits 1.0.0](https://www.conventionalcommits.org/zh-hans/v1.0.0/) 规范（覆盖全局旧格式），不再使用 `<type>: <模块> - ...` 与 `update` 类型。
+  - **格式要求**：首行必须为 `<type>(<scope>): <说明>`（无模块时可省略括号写为 `<type>: <说明>`），使用英文冒号加单个空格 `: `，长度不超过 108 个字符；有正文或 Footer 时，首行与下文之间必须空一行。
+  - **允许类型**：仅允许 12 个小写类型：Angular 11 个标准类型（`feat`、`fix`、`perf`、`refactor`、`docs`、`style`、`test`、`build`、`ci`、`chore`、`revert`）加 `improve`。其中既有功能交互与体验优化使用 `improve`，性能提升使用 `perf`，内部代码整理使用 `refactor`，依赖升级统一使用 `chore(deps): ...` 或 `build(deps): ...`。
+  - **Scope 与模块命名**：使用中文与专有名词一级模块名（如 `SSH`、`RDP`、`主密码`、`分栏工作区`、`终端日志`、`主题颜色`、`标签页`、`主机管理`、`国际化`、`启动`、`deps`、`deps-dev`、`release`），避免混用别名或塞入子特性，确保版本说明按模块名排序时同类改动准确聚在一起。
+  - **破坏性变更**：使用首行 `!`（如 `feat(SSH)!: ...`）和/或正文末尾空一行后顶格写全大写 `BREAKING CHANGE: <说明>` / `BREAKING-CHANGE: <说明>` Footer（不再使用中文「破坏性变更：」）。
+  - **单一职责（原子提交）**：每个 commit 只完成一件独立变更、只对应一个 `type`，不把多项不相关改动用 `; ` 拼在同一条 commit 中；与当次改动直接配套的单测、i18n 词条和文档随本次 commit 一同提交；依赖升级与版本号更新（`chore(release): 更新版本号为 <version>`）各自单独提交。
+  - **与版本说明映射**（对应 `scripts/generate-release-notes.py`）：`feat` 对应 `⭐ 新增功能`；`improve` / `perf` 对应 `⚡ 优化与性能`；`fix` 对应 `🐞 问题修复`；`chore(deps)` / `build(deps)` / `chore(deps-dev)` / `build(deps-dev)` 对应 `🔨 依赖升级`；`!` 或 `BREAKING CHANGE:` / `BREAKING-CHANGE:` 对应 `⚠️ 破坏性变更`；其余 8 类（`refactor`、`docs`、`style`、`test`、`ci`、其他 `chore`、其他 `build`、`revert`）不进入用户向版本说明。
+  - **本地校验 Hook**：克隆仓库后执行 `git config core.hooksPath .githooks` 启用 [`.githooks/commit-msg`](.githooks/commit-msg) 本地提交格式校验。

@@ -113,6 +113,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
       - name: Download release artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -122,6 +128,23 @@ jobs:
       - name: List release assets
         run: ls -lh release-assets
 
+      - name: Generate release notes
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          python3 scripts/generate-release-notes.py \
+            --tag "$TAG" \
+            --repo "$REPO" \
+            --server-url "$SERVER_URL" \
+            --output "$RUNNER_TEMP/release-notes.md"
+          {
+            echo "# Termora $TAG 版本说明"
+            echo ""
+            cat "$RUNNER_TEMP/release-notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -129,9 +152,13 @@ jobs:
         run: |
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+            existing_body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q '.body // ""')
+            if [ -z "$(printf '%s' "$existing_body" | tr -d '[:space:]')" ]; then
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/release-notes.md"
+            fi
           else
             gh release create "$TAG" release-assets/* \
               --repo "$GITHUB_REPOSITORY" \
               --title "Termora $TAG" \
-              --generate-notes
+              --notes-file "$RUNNER_TEMP/release-notes.md"
           fi

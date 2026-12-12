@@ -22,7 +22,7 @@
 
 | 文档 | 内容说明 |
 | --- | --- |
-| [本地构建与打包](development/build.md) | Windows/macOS/Linux 构建脚本、Gradle 任务、运行与测试要求 |
+| [本地构建与打包](development/build.md) | Windows/macOS/Linux 构建脚本、Gradle 任务、运行测试要求及 Actions 发版说明生成 |
 | [macOS 内置 FreeRDP 客户端构建](development/freerdp-macos.md) | FreeRDP 3.34.1 补丁、Homebrew 依赖打包、Mach-O 重写与许可收集 |
 | [Windows ZIP 冷启动基线](development/startup-baseline.md) | 启动阶段探针、`Measure-TermoraStartup.ps1` 冷启动采集脚本与静态启动画面 |
 
