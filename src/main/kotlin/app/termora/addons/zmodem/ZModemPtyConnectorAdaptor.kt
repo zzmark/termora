@@ -4,6 +4,7 @@ import app.termora.FileChooser
 import app.termora.I18n
 import app.termora.terminal.parser.ControlCharacters
 import app.termora.terminal.pty.PtyConnectorDelegate
+import app.termora.terminal.pty.PtyInputSuspended
 import app.termora.terminal.pty.StreamPtyConnector
 import app.termora.terminal.Terminal
 import app.termora.terminal.panel.TerminalPanel
@@ -105,10 +106,13 @@ class ZModemPtyConnectorAdaptor(
 
     override fun write(buffer: ByteArray, offset: Int, len: Int) {
         if (zmodem != null) {
-            if (buffer[offset] == 0x03.toByte()) {
+            if (len > 0 && buffer[offset] == 0x03.toByte()) {
                 zmodem?.cancel()
+                return
             }
-            return
+            // 传输期间不接受普通输入。抛出 PtyInputSuspended：普通输入照旧被丢弃，
+            // 后台大段粘贴则据此立即中止并提示，而不是把剩余分块默默丢掉或混入 ZModem 数据流
+            throw PtyInputSuspended()
         }
         return pty.write(buffer, offset, len)
     }

@@ -603,7 +603,7 @@ class ControlSequenceIntroducerProcessor(terminal: Terminal, reader: TerminalRea
             return
         }
         val writer = terminalModel.getData(DataKey.TerminalWriter)
-        writer.write(TerminalWriter.WriteRequest.fromBytes(text.toByteArray(writer.getCharset())))
+        writer.write(TerminalWriter.WriteRequest.fromReply(text.toByteArray(writer.getCharset())))
     }
 
     private fun kittyStack(): KittyKeyboardState {
@@ -783,10 +783,10 @@ class ControlSequenceIntroducerProcessor(terminal: Terminal, reader: TerminalRea
         if (m == '6') {
             val position = terminal.getCursorModel().getPosition()
             val bytes = "${ControlCharacters.ESC}[${position.y};${position.x}R".toByteArray(writer.getCharset())
-            writer.write(TerminalWriter.WriteRequest.fromBytes(bytes))
+            writer.write(TerminalWriter.WriteRequest.fromReply(bytes))
         } else if (m == '5') {
             val bytes = "${ControlCharacters.ESC}[0n".toByteArray(writer.getCharset())
-            writer.write(TerminalWriter.WriteRequest.fromBytes(bytes))
+            writer.write(TerminalWriter.WriteRequest.fromReply(bytes))
         }
 
     }
@@ -800,10 +800,10 @@ class ControlSequenceIntroducerProcessor(terminal: Terminal, reader: TerminalRea
 
         if (args.startsWith('>')) {
             val bytes = "${ControlCharacters.ESC}[>0;276;0c".toByteArray(writer.getCharset())
-            writer.write(TerminalWriter.WriteRequest.fromBytes(bytes))
+            writer.write(TerminalWriter.WriteRequest.fromReply(bytes))
         } else {
             val bytes = "${ControlCharacters.ESC}[?62;4c".toByteArray(writer.getCharset())
-            writer.write(TerminalWriter.WriteRequest.fromBytes(bytes))
+            writer.write(TerminalWriter.WriteRequest.fromReply(bytes))
         }
 
     }

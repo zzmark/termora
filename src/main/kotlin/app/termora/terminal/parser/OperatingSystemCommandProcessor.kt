@@ -283,7 +283,7 @@ class OperatingSystemCommandProcessor internal constructor(
         val buffer = "${ControlCharacters.ESC}]${modePrefix};rgb:${red}/${green}/${blue}${systemCommandSequence.getTerminator()}"
 
         val writer = terminalModel.getData(DataKey.TerminalWriter)
-        writer.write(TerminalWriter.WriteRequest.fromBytes(buffer.toByteArray(writer.getCharset())))
+        writer.write(TerminalWriter.WriteRequest.fromReply(buffer.toByteArray(writer.getCharset())))
 
         if (log.isDebugEnabled) {
             log.debug("OSC reply color: $buffer")
@@ -318,7 +318,7 @@ class OperatingSystemCommandProcessor internal constructor(
             val encoded = Base64.encodeBase64String(text.toByteArray(writer.getCharset()))
             val replySelection = if (selection.isEmpty()) "c" else selection
             val buffer = "${ControlCharacters.ESC}]52;${replySelection};${encoded}${systemCommandSequence.getTerminator()}"
-            writer.write(TerminalWriter.WriteRequest.fromBytes(buffer.toByteArray(writer.getCharset())))
+            writer.write(TerminalWriter.WriteRequest.fromReply(buffer.toByteArray(writer.getCharset())))
             return
         }
 

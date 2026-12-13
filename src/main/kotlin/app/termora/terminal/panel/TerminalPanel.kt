@@ -56,6 +56,8 @@ import app.termora.terminal.panel.adapter.TerminalPanelMouseTrackingAdapter
 import app.termora.terminal.panel.adapter.TerminalPanelRepaintListener
 import app.termora.terminal.document.SoftHyphen
 import app.termora.terminal.parser.ControlCharacters
+import app.termora.terminal.pty.PtyInputRejected
+import app.termora.terminal.pty.TerminalPaste
 
 class TerminalPanel @JvmOverloads constructor(
     val tab: TerminalTab?,
@@ -199,7 +201,7 @@ class TerminalPanel @JvmOverloads constructor(
                 hidePreview()
                 if (terminal.getTerminalModel().getData(DataKey.SendFocusInFocusOutEvents, false)) {
                     writer.write(
-                        TerminalWriter.WriteRequest.fromBytes(
+                        TerminalWriter.WriteRequest.fromReply(
                             "${ControlCharacters.ESC}[O".toByteArray(writer.getCharset())
                         )
                     )
@@ -211,7 +213,7 @@ class TerminalPanel @JvmOverloads constructor(
                 repaintImmediate()
                 if (terminal.getTerminalModel().getData(DataKey.SendFocusInFocusOutEvents, false)) {
                     writer.write(
-                        TerminalWriter.WriteRequest.fromBytes(
+                        TerminalWriter.WriteRequest.fromReply(
                             "${ControlCharacters.ESC}[I".toByteArray(writer.getCharset())
                         )
                     )
@@ -334,6 +336,27 @@ class TerminalPanel @JvmOverloads constructor(
 
     fun toast(text: String, duration: Duration = 500.milliseconds) {
         terminalDisplay.toast(text, duration)
+    }
+
+    private var lastRejection: String? = null
+    private var lastRejectionTime = 0L
+
+    internal fun inputRejected(error: PtyInputRejected, tabs: List<String> = emptyList()) {
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater { inputRejected(error, tabs) }
+            return
+        }
+        val message = when {
+            error.pasting -> I18n.getString("termora.terminal.paste-in-progress")
+            error.oversized -> I18n.getString("termora.terminal.input-too-large")
+            tabs.isEmpty() -> I18n.getString("termora.terminal.input-busy")
+            else -> I18n.getString("termora.terminal.broadcast-busy", tabs.joinToString())
+        }
+        val now = System.nanoTime()
+        if (message == lastRejection && now - lastRejectionTime < 2_000_000_000L) return
+        lastRejection = message
+        lastRejectionTime = now
+        toast(message, 4000.milliseconds)
     }
 
     fun hideToast() {
@@ -532,25 +555,12 @@ class TerminalPanel @JvmOverloads constructor(
      * 执行粘贴操作
      */
     fun paste(text: String) {
-        var content = text
-        if (!SystemInfo.isWindows) {
-            content = content.replace("\r\n", "\n")
+        val bracketed = terminal.getTerminalModel().getData(DataKey.BracketedPasteMode, false)
+        // 大段粘贴在后台分块发送，期间锁定本标签页输入（仅 Ctrl+C 可中止）；若被拒收，拒收提示会覆盖此提示
+        if (text.length >= TerminalPaste.STREAM_THRESHOLD) {
+            toast(I18n.getString("termora.terminal.paste-in-progress"), 3000.milliseconds)
         }
-        content = content.replace('\n', '\r')
-
-        if (terminal.getTerminalModel().getData(DataKey.BracketedPasteMode, false)) {
-            writer.write(
-                TerminalWriter.WriteRequest.fromBytes(
-                    "${ControlCharacters.ESC}[200~${content}${ControlCharacters.ESC}[201~".toByteArray(writer.getCharset())
-                )
-            )
-        } else {
-            writer.write(
-                TerminalWriter.WriteRequest.fromBytes(
-                    content.toByteArray(writer.getCharset())
-                )
-            )
-        }
+        writer.write(TerminalWriter.WriteRequest.fromPaste(text, writer.getCharset(), bracketed))
 
         terminal.getScrollingModel().scrollToRow(
             terminal.getDocument().getCurrentTerminalLineBuffer().getBufferCount()

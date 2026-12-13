@@ -1,10 +1,11 @@
 package app.termora
 
 import app.termora.database.DatabaseManager
-import app.termora.macro.MacroPtyConnector
+
 import app.termora.terminal.pty.PtyConnector
 import app.termora.terminal.pty.PtyConnectorDelegate
 import app.termora.terminal.pty.PtyProcessConnector
+import app.termora.terminal.pty.QueuedPtyConnector
 import com.pty4j.PtyProcessBuilder
 import org.apache.commons.lang3.StringUtils
 import org.apache.commons.lang3.SystemUtils
@@ -97,10 +98,10 @@ class PtyConnectorFactory : Disposable {
     }
 
     fun decorate(ptyConnector: PtyConnector): PtyConnector {
-        // 宏
-        val macroPtyConnector = MacroPtyConnector(ptyConnector)
+        // 阻塞写入由每个连接独立串行执行；宏改在终端写入层按输入来源录制（见 MacroRecorder）
+        val queuedPtyConnector = QueuedPtyConnector(ptyConnector)
         // 集成自动删除
-        val autoRemovePtyConnector = AutoRemovePtyConnector(macroPtyConnector)
+        val autoRemovePtyConnector = AutoRemovePtyConnector(queuedPtyConnector)
         ptyConnectors.add(autoRemovePtyConnector)
         return autoRemovePtyConnector
     }

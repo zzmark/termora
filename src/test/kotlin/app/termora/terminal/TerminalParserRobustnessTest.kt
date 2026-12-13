@@ -69,6 +69,7 @@ class TerminalParserRobustnessTest {
 
         terminal.write("\u001b[?2\$p")
         assertEquals(listOf("\u001b[?2;1\$y"), writer.strings())
+        assertTrue(writer.writes.all { it.reply })
 
         terminal.write("\u001b[?2h")
         assertFalse(model.getData(DataKey.VT52Mode, false))

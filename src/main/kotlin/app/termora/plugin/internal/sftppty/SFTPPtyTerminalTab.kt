@@ -16,7 +16,6 @@ import org.apache.sshd.client.SshClient
 import org.apache.sshd.client.session.ClientSession
 import org.apache.sshd.common.config.keys.writer.openssh.OpenSSHKeyPairResourceWriter
 import org.apache.sshd.common.util.net.SshdSocketAddress
-import java.awt.event.KeyEvent
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -25,7 +24,6 @@ import javax.swing.Icon
 import javax.swing.SwingUtilities
 import app.termora.terminal.VisualTerminal
 import app.termora.terminal.DataKey
-import app.termora.terminal.input.TerminalKeyEvent
 import app.termora.terminal.model.DataListener
 import app.termora.terminal.pty.PtyConnector
 
@@ -235,14 +233,7 @@ class SFTPPtyTerminalTab(windowScope: WindowScope, host: Host) : PtyHostTerminal
 
                     val ptyConnector = getPtyConnector()
 
-                    // password
-                    ptyConnector.write(host.authentication.password.toByteArray(ptyConnector.getCharset()))
-
-                    // enter
-                    ptyConnector.write(
-                        terminal.getKeyEncoder().encode(TerminalKeyEvent(KeyEvent.VK_ENTER))
-                            .toByteArray(ptyConnector.getCharset())
-                    )
+                    submitInput { ptyConnector.write(lineInput(ptyConnector, host.authentication.password)) }
                 }
 
             }

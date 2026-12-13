@@ -14,7 +14,7 @@
 | [SSH 算法策略与连接诊断](features/ssh-algorithms.md) | 「设置 → SSH」全局默认与 SSH Agent 跨平台回退、三段算法优先级策略、弱算法认证前警告、连接阶段事件与 Debug 握手诊断 |
 | [FIDO2 硬件安全密钥与 SSH-SK 认证](features/fido2.md) | `sk-ssh-ed25519@openssh.com` / `sk-ecdsa-sha2-nistp256@openssh.com` 客户端认证、Windows `webauthn.dll` 零管理员权限接入、SSH Agent `sk-*` 修复与「设置 → SSH」自检面板 |
 | [SSH 终端系统状态栏](features/ssh-system-status.md) | 底部紧凑状态栏、CPU/内存/网络/用户/存储采样、右键操作与开关控制 |
-| [终端录制与回放](features/terminal-recording.md) | Asciinema 录制与键盘事件选项、日志浏览器回放（v2/v3）及后台 zstd 压缩与恢复 |
+| [终端录制与回放](features/terminal-recording.md) | PTY 输入队列上限、大粘贴分块发送与录制收尾、Asciinema 录制与键盘事件选项、日志浏览器回放（v2/v3）及后台 zstd 压缩与恢复 |
 | [自定义终端主题](features/custom-themes.md) | 主题管理、24 项颜色编辑、内置明暗基底与热重载机制 |
 | [自动 AOT Cache 启动加速](features/aot-cache.md) | 便携发行版 JDK 25 AOT Cache 自动探测、训练生命周期与失败回退 |
 | [退出确认条件调整](features/exit-confirmation.md) | 根据连接标签页状态决定关闭主窗口时是否弹出退出确认 |

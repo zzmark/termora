@@ -11,7 +11,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.swing.Swing
 import java.awt.*
 import java.awt.font.FontRenderContext
+import java.awt.font.LineBreakMeasurer
+import java.awt.font.TextAttribute
 import java.lang.reflect.Method
+import java.text.AttributedString
 import java.util.concurrent.ConcurrentHashMap
 import javax.swing.JComponent
 import javax.swing.UIManager
@@ -35,6 +38,20 @@ import app.termora.terminal.document.Null
 import app.termora.terminal.document.Space
 import app.termora.terminal.document.SoftHyphen
 import app.termora.terminal.model.isAlternateScreenBuffer
+
+internal fun wrapToast(text: String, metrics: FontMetrics, maxWidth: Int): List<String> {
+    if (metrics.stringWidth(text) <= maxWidth) return listOf(text)
+    val attributed = AttributedString(text)
+    attributed.addAttribute(TextAttribute.FONT, metrics.font)
+    val measurer = LineBreakMeasurer(attributed.iterator, metrics.fontRenderContext)
+    return buildList {
+        while (measurer.position < text.length) {
+            val start = measurer.position
+            measurer.nextLayout(maxWidth.toFloat())
+            add(text.substring(start, measurer.position))
+        }
+    }
+}
 
 internal interface TerminalFontConfig {
     val font: String
@@ -1641,8 +1658,11 @@ class TerminalDisplay private constructor(
 
             val fontMetrics = g.fontMetrics
             val lineHeight = fontMetrics.height
-            val width = fontMetrics.stringWidth(toast.text) + getAverageCharWidth() * 2
-            val height = lineHeight + lineHeight / 2
+            val padding = getAverageCharWidth()
+            val maxWidth = (terminalDisplay.width - padding * 2).coerceAtLeast(1)
+            val lines = wrapToast(toast.text, fontMetrics, maxWidth)
+            val width = lines.maxOf { fontMetrics.stringWidth(it) } + padding * 2
+            val height = lineHeight * lines.size + lineHeight / 2
             val x = terminalDisplay.width / 2 - width / 2
             val y = terminalDisplay.height / 2 - height / 2
 
@@ -1650,7 +1670,9 @@ class TerminalDisplay private constructor(
             g.fillRect(x, y, width, height)
 
             g.color = getAwtColor(colorPalette.getColor(TerminalColor.Basic.BACKGROUND))
-            g.drawString(toast.text, x + getAverageCharWidth(), y + lineHeight)
+            lines.forEachIndexed { index, line ->
+                g.drawString(line, x + padding, y + (index + 1) * lineHeight)
+            }
 
             g.font = font
         }

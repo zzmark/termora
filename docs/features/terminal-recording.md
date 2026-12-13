@@ -21,6 +21,14 @@
 
 正在录制期间格式与开关处于禁用状态，需先「停止记录」再更改设置。
 
+## 输入顺序与录制收尾
+
+- 每个连接使用独立后台队列，按提交顺序发送粘贴、按键、登录脚本及终端应答。界面线程可继续处理回显。关闭连接时取消尚未发送的输入。
+- 普通输入最多同时保留 4096 次、合计 16 MiB，包含正在写入的内容。任一上限不足时整次拒收并提示重试。已接收的内容保持原顺序。
+- 文本达到 65,536 个 UTF-16 代码单元时按大粘贴处理。每个连接另留一个位置，后台从原文分块编码发送，单次粘贴不设总字节上限。后续按键排在整段粘贴之后。前一次大粘贴仍在排队或发送时，再次提交大粘贴会提示稍后重试。
+- 广播时各连接独立接收，提示中列出拒收的标签页。请仅对这些标签页重试，避免在其他标签页重复执行命令。
+- 正常读到 EOF 或读取异常时，已读输出仍分批交付。最后一批处理完毕后才结束录制。SSH 远端断开时，断开提示和自动关页也会等到输出交付完成。主动关闭标签页时取消未交付的输出。
+
 ## 存储、压缩与崩溃恢复
 
 ### 文件路径与命名
@@ -68,6 +76,8 @@ Asciinema 模式写入的 asciicast v3 文件头仅包含：
 
 | 文件 | 职责 |
 | --- | --- |
+| `src/main/kotlin/app/termora/terminal/pty/QueuedPtyConnector.kt` | 按连接限制待发送输入并串行写入 |
+| `src/main/kotlin/app/termora/terminal/pty/TerminalPaste.kt` | 粘贴换行处理、括号粘贴标记与分块编码 |
 | `src/main/kotlin/app/termora/tlog/TerminalLoggerAction.kt` | 工具栏菜单、格式/选项持久化与日志浏览器入口 |
 | `src/main/kotlin/app/termora/tlog/TerminalLoggerDataListener.kt` | 监听终端输出、键盘输入与尺寸变更事件并创建录制 |
 | `src/main/kotlin/app/termora/tlog/TerminalLogRecording.kt` | 异步事件队列写入、`[BEGIN]`/`[END]` 封装与 UTF-16 代理对拼接 |
@@ -75,8 +85,8 @@ Asciinema 模式写入的 asciicast v3 文件头仅包含：
 | `src/main/kotlin/app/termora/tlog/Asciicast.kt` | asciicast v2/v3 解析与 v3 编码、尺寸校验 |
 | `src/main/kotlin/app/termora/tlog/AsciicastTerminalTab.kt` | 回放标签页、时间轴定位与只读终端隔离 |
 
-单元测试为 `TerminalRecordingTest`：
+录制格式与 PTY 会话测试可一起运行。
 
 ```powershell
-.\gradlew.bat :test --tests app.termora.tlog.TerminalRecordingTest
+.\gradlew.bat :test --tests app.termora.tlog.TerminalRecordingTest --tests app.termora.terminal.PtySessionTest
 ```

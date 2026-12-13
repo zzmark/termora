@@ -684,6 +684,18 @@ class TerminalTabbed(
         return tabbedPane.indexOfComponent(tab.getJComponent())
     }
 
+    internal fun broadcastTargetName(target: TerminalTab): String {
+        for ((index, tab) in tabs.withIndex()) {
+            if (tab === target) return "#${index + 1} ${tabbedPane.getTitleAt(index)}"
+            if (tab is SplitContainerTab) {
+                val id = tab.getPaneId(target) ?: continue
+                val pane = tab.getTabs().indexOf(target) + 1
+                return "#${index + 1}.$pane ${tab.getPaneTitle(id)}"
+            }
+        }
+        return target.getTitle()
+    }
+
     private inner class SwitchFindEverywhereResult(
         private val title: String,
         private val icon: Icon?,

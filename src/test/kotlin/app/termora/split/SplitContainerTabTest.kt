@@ -33,12 +33,15 @@ import app.termora.protocol.ProtocolProvider
 import app.termora.protocol.ProtocolProviderExtension
 import app.termora.terminal.DataKey
 import app.termora.terminal.pty.PtyConnector
+import app.termora.terminal.pty.PtyInputRejected
 import app.termora.terminal.VisualTerminal
 import app.termora.terminal.panel.TerminalWriter
+import app.termora.terminal.panel.wrapToast
 import app.termora.tlog.LogViewerTerminalTab
 import com.formdev.flatlaf.FlatLightLaf
 import org.apache.commons.lang3.StringUtils
 import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIf
 import java.awt.Component
@@ -140,8 +143,10 @@ class SplitContainerTabTest {
 
     private class RecordingPtyConnector : PtyConnector {
         private val output = ByteArrayOutputStream()
+        var busy = false
         override fun read(buffer: CharArray): Int = -1
         override fun write(buffer: ByteArray, offset: Int, len: Int) {
+            if (busy) throw PtyInputRejected()
             output.write(buffer, offset, len)
         }
         override fun resize(rows: Int, cols: Int) = Unit
@@ -491,6 +496,28 @@ class SplitContainerTabTest {
             }
         }
         if (SwingUtilities.isEventDispatchThread()) run.run() else SwingUtilities.invokeAndWait(run)
+    }
+
+    @Test
+    @DisplayName("终端广播-首个分栏拒收粘贴时其余分栏仍收到完整内容")
+    fun testBusyBroadcastTarget() = withWindow { window ->
+        val slow = BroadcastHostTab(window.scope, "same")
+        val ready = BroadcastHostTab(window.scope, "same")
+        val workspace = window.tabbed.createWorkspaceTab(listOf(slow, ready), selected = true)
+        workspace.broadcastEnabled = true
+        workspace.setPaneTitle(assertNotNull(workspace.getPaneId(slow)), "慢连接")
+        val title = window.tabbed.broadcastTargetName(slow)
+        assertTrue(title.endsWith(".1 慢连接"))
+        val message = "请稍后仅在以下分栏重试 $title"
+        val metrics = slow.terminalPanel.getFontMetrics(slow.terminalPanel.font)
+        val lines = wrapToast(message, metrics, 100)
+        assertTrue(lines.size > 1)
+        assertEquals(message, lines.joinToString(""))
+        slow.connector.busy = true
+        val text = "测试".repeat(32768)
+        slow.terminalPanel.paste(text)
+        assertEquals("", slow.connector.writtenText())
+        assertEquals(text, ready.connector.writtenText())
     }
 
     @Test

@@ -16,6 +16,7 @@ import app.termora.terminal.DataKey
 import app.termora.terminal.input.TerminalKeyEvent
 import app.termora.terminal.pty.PtyConnector
 import app.termora.terminal.pty.PtyConnectorDelegate
+import app.termora.terminal.pty.PtyInputRejected
 import app.termora.terminal.parser.ControlCharacters
 
 abstract class PtyHostTerminalTab(
@@ -68,13 +69,9 @@ abstract class PtyHostTerminalTab(
                     coroutineScope.launch(Dispatchers.IO) {
                         delay(250.milliseconds)
                         withContext(Dispatchers.Swing) {
-                            val charset = ptyConnector.getCharset()
-                            sendStartupCommand(ptyConnector, host.options.startupCommand.toByteArray(charset))
-                            sendStartupCommand(
-                                ptyConnector,
-                                terminal.getKeyEncoder().encode(TerminalKeyEvent(KeyEvent.VK_ENTER))
-                                    .toByteArray(charset)
-                            )
+                            submitInput {
+                                sendStartupCommand(ptyConnector, lineInput(ptyConnector, host.options.startupCommand))
+                            }
                         }
                     }
                 }
@@ -120,13 +117,7 @@ abstract class PtyHostTerminalTab(
                 if (scripts.isEmpty()) return len
 
                 for (script in scripts) {
-                    // send
-                    write(script.send.toByteArray(getCharset()))
-
-                    // send \r or \n
-                    val enter = terminal.getKeyEncoder().encode(TerminalKeyEvent(KeyEvent.VK_ENTER))
-                        .toByteArray(getCharset())
-                    write(enter)
+                    if (!submitInput { write(lineInput(this, script.send)) }) break
                 }
 
 
@@ -166,6 +157,23 @@ abstract class PtyHostTerminalTab(
 
                 return scripts
             }
+        }
+    }
+
+    // 内容和回车必须一起入队，避免队列满时只发出其中一部分。
+    protected fun lineInput(connector: PtyConnector, text: String): ByteArray {
+        val charset = connector.getCharset()
+        val enter = terminal.getKeyEncoder().encode(TerminalKeyEvent(KeyEvent.VK_ENTER))
+        return text.toByteArray(charset) + enter.toByteArray(charset)
+    }
+
+    internal fun submitInput(send: () -> Unit): Boolean {
+        try {
+            send()
+            return true
+        } catch (e: PtyInputRejected) {
+            terminalPanel.inputRejected(e)
+            return false
         }
     }
 
@@ -222,7 +230,10 @@ abstract class PtyHostTerminalTab(
                 if (readerJob === job) TerminalLoggerDataListener.forTerminal(terminal)?.endSession()
             }
         }
+        onPtyReaderStarted(job)
     }
+
+    protected open fun onPtyReaderStarted(reader: Job) {}
 
     open fun stop() {
         readerJob?.cancel()

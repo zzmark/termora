@@ -171,7 +171,7 @@ class TerminalPanelMouseTrackingAdapter internal constructor(
             if (encode.isBlank()) return
             val bytes = encode.toByteArray(writer.getCharset())
             for (i in 0 until count) {
-                writer.write(TerminalWriter.WriteRequest.fromBytes(bytes))
+                writer.write(TerminalWriter.WriteRequest.fromReply(bytes))
             }
         }
     }
@@ -211,7 +211,7 @@ class TerminalPanelMouseTrackingAdapter internal constructor(
                 .append((32 + rawCb).toChar()).append((32 + x).toChar()).append((32 + y).toChar())
         }
 
-        writer.write(TerminalWriter.WriteRequest.fromBytes(sb.toString().toByteArray(charset)))
+        writer.write(TerminalWriter.WriteRequest.fromReply(sb.toString().toByteArray(charset)))
 
         if (log.isTraceEnabled) {
             log.trace("Send ESC{}", sb.substring(1))

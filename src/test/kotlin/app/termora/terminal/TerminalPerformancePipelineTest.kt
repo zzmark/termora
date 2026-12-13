@@ -12,6 +12,7 @@ import app.termora.terminal.panel.TerminalBlink
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.awt.DisplayMode
@@ -257,7 +258,7 @@ class TerminalPerformancePipelineTest {
             resumed.await()
             blockedProducer.join()
 
-            // 4. EOF 时即使超过 maxDrainCharsPerFrame 也必须取消延迟 timer 并一次写完剩余数据
+            // 4. EOF 时必须取消延迟 timer，并按 maxDrainCharsPerFrame 分批立即连续投递完剩余数据
             scheduler.nowNanos += 2_000_000L
             dispatcher.enqueue("1234567890")
             dispatcher.enqueue("abcdefghij")
@@ -294,6 +295,189 @@ class TerminalPerformancePipelineTest {
         assertTrue(scheduler.delayedQueue.isEmpty())
         scheduler.runImmediateAll()
         assertTrue(delivered.isEmpty())
+    }
+
+    @Test
+    fun `pty output dispatcher keeps newer timer when delayed timer fires before its handle is registered`() =
+        runBlocking {
+            lateinit var dispatcher: PtyOutputDispatcher
+            var fireOnSchedule = false
+            val scheduler = object : PtyOutputScheduler {
+                var nowNanos = 100_000_000L
+                val immediateQueue = ArrayDeque<() -> Unit>()
+                val delayedQueue = mutableListOf<() -> Unit>()
+                override fun nanoTime(): Long = nowNanos
+                override fun invokeLater(task: () -> Unit) {
+                    immediateQueue.addLast(task)
+                }
+
+                override fun scheduleDelayed(delayMs: Int, task: () -> Unit): CancellableHandle {
+                    if (fireOnSchedule) {
+                        // 模拟读线程在注册句柄前被抢占：定时器先触发，且触发前又有新数据入队
+                        fireOnSchedule = false
+                        runBlocking { dispatcher.enqueue("CCCC") }
+                        task()
+                        return object : CancellableHandle {
+                            override fun cancel() {}
+                        }
+                    }
+                    delayedQueue.add(task)
+                    return object : CancellableHandle {
+                        override fun cancel() {
+                            delayedQueue.remove(task)
+                        }
+                    }
+                }
+            }
+            val delivered = mutableListOf<String>()
+            dispatcher = PtyOutputDispatcher(
+                scheduler = scheduler,
+                frameIntervalProvider = FixedFrameIntervalProvider(16_000_000L),
+                maxPendingChars = 100,
+                maxDrainCharsPerFrame = 4,
+                onBatch = { delivered.add(it) }
+            )
+
+            dispatcher.enqueue("A")
+            scheduler.immediateQueue.removeFirst().invoke()
+
+            scheduler.nowNanos += 2_000_000L
+            fireOnSchedule = true
+            dispatcher.enqueue("BBBB")
+            assertEquals(listOf("A", "BBBB"), delivered)
+            // 新一轮定时器必须仍然存活，否则 scheduled 永久为 true、输出停滞
+            assertEquals(1, scheduler.delayedQueue.size)
+            scheduler.delayedQueue.toList().also { scheduler.delayedQueue.clear() }.forEach { it() }
+            assertEquals(listOf("A", "BBBB", "CCCC"), delivered)
+
+            scheduler.nowNanos += 50_000_000L
+            dispatcher.enqueue("D")
+            while (scheduler.immediateQueue.isNotEmpty()) scheduler.immediateQueue.removeFirst().invoke()
+            assertEquals(listOf("A", "BBBB", "CCCC", "D"), delivered)
+        }
+
+    @Test
+    fun `pty output dispatcher stops blocking reader when edt does not drain within the backpressure timeout`() =
+        runBlocking {
+            val scheduler = FakeScheduler()
+            val delivered = mutableListOf<String>()
+            val dispatcher = PtyOutputDispatcher(
+                scheduler = scheduler,
+                maxPendingChars = 5,
+                maxBackpressureWaitMillis = 20,
+                onBatch = { delivered.add(it) }
+            )
+
+            // EDT 被同步写 PTY 阻塞、不排空：读线程不得永久挂起
+            dispatcher.enqueue("123456")
+            withTimeout(5_000) {
+                dispatcher.enqueue("more")
+                dispatcher.enqueue("andmore")
+            }
+
+            // EDT 恢复后按序交付全部数据，并重新启用背压
+            scheduler.runImmediateAll()
+            assertEquals("123456moreandmore", delivered.joinToString(""))
+
+            scheduler.nowNanos += 50_000_000L
+            dispatcher.enqueue("abcdef")
+            val resumed = CompletableDeferred<Unit>()
+            val producer = launch {
+                dispatcher.enqueue("g")
+                resumed.complete(Unit)
+            }
+            kotlinx.coroutines.yield()
+            assertFalse(resumed.isCompleted)
+            scheduler.runImmediateAll()
+            producer.join()
+            scheduler.runImmediateAll()
+            scheduler.delayedQueue.toList().also { scheduler.delayedQueue.clear() }.forEach { it.second.invoke() }
+            assertEquals("123456moreandmoreabcdefg", delivered.joinToString(""))
+        }
+
+    /** 线程安全的调度器：所有任务（含延迟任务）进入同一队列，由模拟 EDT 线程顺序执行 */
+    private class ThreadedScheduler : PtyOutputScheduler {
+        val queue = java.util.concurrent.LinkedBlockingQueue<() -> Unit>()
+        override fun nanoTime(): Long = System.nanoTime()
+        override fun invokeLater(task: () -> Unit) {
+            queue.add(task)
+        }
+
+        override fun scheduleDelayed(delayMs: Int, task: () -> Unit): CancellableHandle {
+            queue.add(task)
+            return object : CancellableHandle {
+                override fun cancel() {
+                    queue.remove(task)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `pty output dispatcher keeps backpressure when edt is slow but still draining`() {
+        val scheduler = ThreadedScheduler()
+        val delivered = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val dispatcher = PtyOutputDispatcher(
+            scheduler = scheduler,
+            maxPendingChars = 10,
+            maxBackpressureWaitMillis = 20,
+            onBatch = {
+                delivered.add(it)
+                Thread.sleep(100) // 单帧 onBatch 远超背压超时：EDT 慢但仍在排空
+            }
+        )
+        val readerDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        var maxPending = 0
+        val reader = Thread {
+            runBlocking {
+                repeat(20) {
+                    dispatcher.enqueue("x".repeat(5))
+                    maxPending = maxOf(maxPending, dispatcher.pendingCharCount)
+                }
+            }
+            readerDone.set(true)
+        }
+        reader.start()
+        val deadline = System.nanoTime() + 30_000_000_000L
+        while ((!readerDone.get() || scheduler.queue.isNotEmpty()) && System.nanoTime() < deadline) {
+            scheduler.queue.poll(10, java.util.concurrent.TimeUnit.MILLISECONDS)?.invoke()
+        }
+        reader.join(1_000)
+
+        assertTrue(readerDone.get())
+        assertEquals("x".repeat(100), delivered.joinToString(""))
+        // 不得因慢排空误判为停摆而解除背压：积压至多为上限 + 一个读块
+        assertTrue(maxPending <= 10 + 5, "pending grew to $maxPending")
+    }
+
+    @Test
+    fun `pty output dispatcher bounds overflow mode with a hard ceiling while edt is stalled`() = runBlocking {
+        val scheduler = FakeScheduler()
+        val delivered = mutableListOf<String>()
+        val dispatcher = PtyOutputDispatcher(
+            scheduler = scheduler,
+            maxPendingChars = 5,
+            maxBackpressureWaitMillis = 20,
+            maxStalledPendingChars = 20,
+            onBatch = { delivered.add(it) }
+        )
+
+        val producer = launch {
+            repeat(10) { dispatcher.enqueue("abcde") }
+        }
+        kotlinx.coroutines.delay(400)
+        // EDT 一直不排空：溢出模式到硬上限后重新阻塞，不再无限读取
+        assertFalse(producer.isCompleted)
+        assertTrue(dispatcher.pendingCharCount <= 20 + 5, "pending grew to ${dispatcher.pendingCharCount}")
+
+        withTimeout(5_000) {
+            while (!producer.isCompleted || scheduler.immediateQueue.isNotEmpty() || scheduler.delayedQueue.isNotEmpty()) {
+                scheduler.runImmediateAll()
+                scheduler.delayedQueue.toList().also { scheduler.delayedQueue.clear() }.forEach { it.second.invoke() }
+                kotlinx.coroutines.yield()
+            }
+        }
+        assertEquals("abcde".repeat(10), delivered.joinToString(""))
     }
 
     @Test

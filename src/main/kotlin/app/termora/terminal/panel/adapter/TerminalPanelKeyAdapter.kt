@@ -94,10 +94,12 @@ class TerminalPanelKeyAdapter(
             return
         }
 
+        // 按按键事件识别 Ctrl+C，而不是比对 0x03：Kitty/modifyOtherKeys 下它会被编码成 CSI 序列
+        val interrupt = isInterruptKey(e)
         val encode = terminal.getKeyEncoder().encode(AWTTerminalKeyEvent(e))
         if (encode.isNotEmpty()) {
             terminal.getSelectionModel().clearSelection()
-            writer.write(TerminalWriter.WriteRequest.fromKeyboard(encode.toByteArray(writer.getCharset())))
+            writer.write(TerminalWriter.WriteRequest.fromKeyboard(encode.toByteArray(writer.getCharset()), interrupt))
             // scroll to bottom
             terminal.getScrollingModel().scrollTo(Int.MAX_VALUE)
             e.consume()
@@ -119,11 +121,18 @@ class TerminalPanelKeyAdapter(
         val keyChar = mapKeyChar(e)
         if (Character.isISOControl(keyChar)) {
             terminal.getSelectionModel().clearSelection()
-            writer.write(TerminalWriter.WriteRequest.fromKeyboard("$keyChar".toByteArray(writer.getCharset())))
+            writer.write(TerminalWriter.WriteRequest.fromKeyboard("$keyChar".toByteArray(writer.getCharset()), interrupt))
             e.consume()
             terminal.getScrollingModel().scrollTo(Int.MAX_VALUE)
         }
 
+    }
+
+    /** 仅 Ctrl+C（不含 Shift/Alt/Meta/AltGr），用于中止进行中的大段粘贴 */
+    private fun isInterruptKey(e: KeyEvent): Boolean {
+        val mask = KeyEvent.CTRL_DOWN_MASK or KeyEvent.SHIFT_DOWN_MASK or KeyEvent.ALT_DOWN_MASK or
+                KeyEvent.META_DOWN_MASK or KeyEvent.ALT_GRAPH_DOWN_MASK
+        return e.keyCode == KeyEvent.VK_C && (e.modifiersEx and mask) == KeyEvent.CTRL_DOWN_MASK
     }
 
     private fun mapKeyChar(e: KeyEvent): Char {

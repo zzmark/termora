@@ -86,7 +86,7 @@ class DeviceControlStringProcessor(terminal: Terminal, reader: TerminalReader) :
             return
         }
         val writer = terminalModel.getData(DataKey.TerminalWriter)
-        writer.write(TerminalWriter.WriteRequest.fromBytes(text.toByteArray(writer.getCharset())))
+        writer.write(TerminalWriter.WriteRequest.fromReply(text.toByteArray(writer.getCharset())))
     }
 
     private fun processCommand(command: String) {
