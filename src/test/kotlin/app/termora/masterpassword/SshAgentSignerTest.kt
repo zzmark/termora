@@ -4,15 +4,24 @@ import app.termora.ssh.SshExtensions
 import app.termora.ssh.mldsa.MlDsa44Ed25519
 import org.apache.sshd.common.config.keys.writer.openssh.OpenSSHKeyPairResourceWriter
 import org.apache.sshd.common.util.buffer.ByteArrayBuffer
+import org.eclipse.jgit.transport.sshd.agent.Connector
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.KeyPairGenerator
 import java.security.PublicKey
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -150,6 +159,121 @@ class SshAgentSignerTest {
         )
         val tail = payload.takeLast(4).map { it.toInt() and 0xFF }
         assertEquals(listOf(0, 0, 0, 2), tail)
+    }
+
+    /**
+     * 验证 `sign` 在阻塞等待代理响应期间触发取消回调时，会关闭底层连接器、抛出 `SshAgentCancelledException`，
+     * 并清理当前线程中断状态。
+     */
+    @Test
+    @DisplayName("签名取消-阻塞期间触发取消回调关闭连接并清理中断状态")
+    fun testSignCancelWhileBlockingClosesConnectorAndClearsInterrupt() {
+        val closeCount = AtomicInteger(0)
+        val rpcEntered = CountDownLatch(1)
+        val unblockRpc = CountDownLatch(1)
+        val cancelRef = AtomicReference<(() -> Unit)?>(null)
+
+        val blockingConnector = object : Connector {
+            override fun connect(): Boolean = true
+            override fun close() {
+                closeCount.incrementAndGet()
+                unblockRpc.countDown()
+            }
+
+            override fun rpc(command: Byte, message: ByteArray): ByteArray {
+                rpcEntered.countDown()
+                try {
+                    unblockRpc.await(5, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    // Simulate IOException/interruption on socket close
+                }
+                throw IOException("Connector closed")
+            }
+        }
+
+        val signer = object : SshAgentSigner() {
+            override fun openConnector(): Connector = blockingConnector
+        }
+
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future = executor.submit<Result<ByteArray>> {
+                val res = runCatching {
+                    signer.sign(ed25519Openssh, byteArrayOf(1, 2, 3)) { cancelFn ->
+                        cancelRef.set(cancelFn)
+                    }
+                }
+                assertFalse(Thread.currentThread().isInterrupted, "Interrupt flag must be cleared on exit")
+                res
+            }
+
+            assertTrue(rpcEntered.await(5, TimeUnit.SECONDS))
+            val cancelFn = assertNotNull(cancelRef.get())
+            cancelFn()
+            cancelFn() // Repeated cancel is idempotent
+
+            val outcome = future.get(5, TimeUnit.SECONDS)
+            assertTrue(outcome.isFailure)
+            assertTrue(outcome.exceptionOrNull() is SshAgentCancelledException)
+            assertEquals(1, closeCount.get())
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    /**
+     * 验证在 `onCancelReady` 内同步取消时立即中止且不打开底层连接；正常完成后再调用取消回调也不会误触发 `close()`。
+     */
+    @Test
+    @DisplayName("签名取消-立即取消不打开连接且完成后忽略迟到取消")
+    fun testImmediateCancelAndPostCompletionCancel() {
+        val openCount = AtomicInteger(0)
+        val postCloseCount = AtomicInteger(0)
+        val fakeSig = byteArrayOf(0x11, 0x22, 0x33)
+
+        val abortSigner = object : SshAgentSigner() {
+            override fun openConnector(): Connector {
+                openCount.incrementAndGet()
+                error("Should not open connector when cancelled immediately")
+            }
+        }
+
+        assertFailsWith<SshAgentCancelledException> {
+            abortSigner.sign(ed25519Openssh, byteArrayOf(1)) { cancelFn -> cancelFn() }
+        }
+        assertFalse(Thread.currentThread().isInterrupted)
+        assertEquals(0, openCount.get())
+
+        val lateCancelRef = AtomicReference<(() -> Unit)?>(null)
+        val closedFlag = AtomicBoolean(false)
+        val normalSigner = object : SshAgentSigner() {
+            override fun openConnector(): Connector = object : Connector {
+                override fun connect(): Boolean = true
+                override fun close() {
+                    closedFlag.set(true)
+                    postCloseCount.incrementAndGet()
+                }
+
+                override fun rpc(command: Byte, message: ByteArray): ByteArray {
+                    return ByteArrayBuffer().apply {
+                        putByte(SshAgentWire.SSH_AGENT_SIGN_RESPONSE)
+                        putBytes(fakeSig)
+                    }.compactData
+                }
+            }
+        }
+
+        val sig = normalSigner.sign(ed25519Openssh, byteArrayOf(9)) { cancelFn ->
+            lateCancelRef.set(cancelFn)
+        }
+        assertTrue(sig.contentEquals(fakeSig))
+        assertTrue(closedFlag.get())
+        assertEquals(1, postCloseCount.get())
+
+        // Late cancel invocation after normal completion must be a no-op
+        lateCancelRef.get()?.invoke()
+        assertEquals(1, postCloseCount.get())
+        assertFalse(Thread.currentThread().isInterrupted)
     }
 
     // ---- helpers ----

@@ -84,9 +84,18 @@ package app.termora.fido2.provider.libfido2
  *    - `FIDO_ERR_PIN_BLOCKED = 0x32` / `FIDO_ERR_PIN_AUTH_BLOCKED = 0x34` -> `Fido2Exception.PinInvalid` (retriesRemaining = 0)
  *    - `FIDO_ERR_PIN_REQUIRED = 0x36` -> prompt via `interaction.requestPin(retriesRemaining)` and retry
  *    - `const char *fido_strerr(int n)`
+ * 8. `hmac-secret` extension (`HMAC_SECRET`):
+ *    - `FIDO_EXT_HMAC_SECRET = 0x01`
+ *    - `int fido_cred_set_extensions(fido_cred_t *cred, int flags)`
+ *    - `int fido_assert_set_extensions(fido_assert_t *assert, int flags)`
+ *    - `int fido_assert_set_hmac_salt(fido_assert_t *assert, const unsigned char *ptr, size_t len)` (`len == 32`)
+ *    - `const unsigned char *fido_assert_hmac_secret_ptr(const fido_assert_t *assert, size_t idx)` /
+ *      `size_t fido_assert_hmac_secret_len(const fido_assert_t *assert, size_t idx)`
  */
 internal object LibFido2Bindings {
     const val MIN_LIBFIDO2_VERSION = "1.8.0"
+
+    const val FIDO_EXT_HMAC_SECRET = 0x01
 
     const val FIDO_OK = 0
     const val FIDO_ERR_KEEPALIVE_CANCEL = 0x2D

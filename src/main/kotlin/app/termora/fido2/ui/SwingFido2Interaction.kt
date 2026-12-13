@@ -44,6 +44,7 @@ internal class SwingFido2Interaction(
     private val owner: Window? = null,
     private val onStatus: ((String) -> Unit)? = null,
     private val isHeadless: () -> Boolean = { GraphicsEnvironment.isHeadless() },
+    private val onCancelReady: ((() -> Unit) -> Unit)? = null,
 ) : Fido2Interaction {
 
     private val waitingClosed = AtomicBoolean(true)
@@ -58,6 +59,7 @@ internal class SwingFido2Interaction(
     }
 
     override fun onWaiting(prompt: Fido2WaitPrompt, cancel: () -> Unit) {
+        onCancelReady?.invoke(cancel)
         onStatus?.invoke(prompt.message)
         if (prompt.usesSystemDialog || isHeadless()) {
             return
@@ -82,6 +84,7 @@ internal class SwingFido2Interaction(
     }
 
     override fun onWaitingDone() {
+        onCancelReady?.invoke {}
         waitingClosed.set(true)
         val dialog = activeWaitingDialog.getAndSet(null) ?: return
         if (SwingUtilities.isEventDispatchThread()) {
@@ -153,6 +156,10 @@ internal class SwingFido2Interaction(
             escapeDispose = prompt.cancellable
 
             init()
+            // 不可取消的等待：关闭窗口、Ctrl+W 等路径都不得取消底层操作
+            if (!prompt.cancellable) {
+                defaultCloseOperation = DO_NOTHING_ON_CLOSE
+            }
             pack()
             size = Dimension(max(360, size.width), size.height)
             setLocationRelativeTo(owner)
@@ -187,6 +194,8 @@ internal class SwingFido2Interaction(
         }
 
         override fun doCancelAction() {
+            // DialogWrapper 无论 escapeDispose 都会把 Ctrl+W 绑定到 close -> doCancelAction
+            if (!prompt.cancellable) return
             notifyUserCancelled()
             super.doCancelAction()
         }
@@ -198,6 +207,7 @@ internal class SwingFido2Interaction(
         }
 
         private fun notifyUserCancelled() {
+            if (!prompt.cancellable) return
             if (!closedProgrammatically.get() && cancelTriggered.compareAndSet(false, true)) {
                 runCatching { onCancel() }
             }
@@ -252,12 +262,29 @@ internal class SwingFido2Interaction(
 
         override fun doOKAction() {
             enteredPin = passwordField.password
+            wipePasswordField()
             super.doOKAction()
         }
 
         override fun doCancelAction() {
             enteredPin = null
+            wipePasswordField()
             super.doCancelAction()
+        }
+
+        /**
+         * 清除密码框文档中的 PIN 明文。先删除再写入同长度的填充字符覆盖 GapContent 中残留的旧字符，
+         * 否则对话框关闭后 PIN 仍留在堆中直到被回收。
+         */
+        private fun wipePasswordField() {
+            val doc = passwordField.document
+            val len = doc.length
+            if (len == 0) return
+            runCatching {
+                doc.remove(0, len)
+                doc.insertString(0, "\u0000".repeat(len), null)
+                doc.remove(0, len)
+            }
         }
     }
 

@@ -8,6 +8,13 @@ import org.eclipse.jgit.transport.sshd.agent.ConnectorFactory
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.security.PublicKey
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * 调用本地 `ssh-agent` 签名被用户主动取消时抛出。
+ */
+class SshAgentCancelledException(message: String = "SSH agent signing cancelled") : IOException(message)
 
 /**
  * 通过本地 ssh-agent 列举公钥 / 用指定公钥对应的私钥对数据签名。
@@ -26,7 +33,7 @@ import java.security.PublicKey
  *
  * 不依赖 `org.eclipse.jgit.internal.*`（internal 包，禁止）。
  */
-class SshAgentSigner {
+open class SshAgentSigner {
 
     /**
      * 列出 agent 中所有公钥（REQUEST_IDENTITIES）。
@@ -45,13 +52,19 @@ class SshAgentSigner {
     }
 
     /**
-     * 用 [publicKey] 对应的私钥对 [data] 签名。
+     * 用 [publicKeyText] 对应的私钥对 [data] 签名。
      *
+     * @param onCancelReady 可选取消回调注册器；触发后将尽力关闭当前底层 [Connector] 并中断阻塞等待。
      * @return signature string 的原始内容（algo_name + raw signature），即 agent SIGN_RESPONSE 里
      *         那个 string 字段的字节。对 RSA 使用 sha2-256（避免 sha1）。
+     * @throws SshAgentCancelledException 签名过程中被取消。
      * @throws IOException agent 不可用 / 无此 key / 拒绝签名。
      */
-    fun sign(publicKeyText: String, data: ByteArray): ByteArray {
+    open fun sign(
+        publicKeyText: String,
+        data: ByteArray,
+        onCancelReady: ((() -> Unit) -> Unit)? = null,
+    ): ByteArray {
         // key blob 直接取自 OpenSSH 文本的 base64 段——这正是 agent 内部存储的 blob，
         // 避免 PublicKey → putPublicKey 往返可能产生的字节差异导致 agent 找不到 key。
         val keyBlob = extractKeyBlob(publicKeyText)
@@ -59,10 +72,67 @@ class SshAgentSigner {
         val (command, body) = frame(
             SshAgentWire.encodeSignRequest(keyBlob, data, flags)
         )
-        val connector = openConnector()
+
+        val cancelled = AtomicBoolean(false)
+        val cancelLock = Any()
+        var completed = false
+        val activeConnector = AtomicReference<Connector?>(null)
+        val workerThread = Thread.currentThread()
+
+        val cancelAction: () -> Unit = {
+            var toClose: Connector? = null
+            synchronized(cancelLock) {
+                if (!completed && cancelled.compareAndSet(false, true)) {
+                    workerThread.interrupt()
+                    toClose = activeConnector.getAndSet(null)
+                }
+            }
+            if (toClose != null) {
+                runCatching { toClose.close() }
+            }
+        }
+
         return try {
-            val resp = connector.rpc(command, body)
-                ?: throw IOException("SSH agent returned no response")
+            onCancelReady?.invoke(cancelAction)
+            if (cancelled.get()) {
+                throw SshAgentCancelledException()
+            }
+
+            val connector = try {
+                openConnector()
+            } catch (e: Exception) {
+                if (cancelled.get()) {
+                    throw SshAgentCancelledException()
+                }
+                throw e
+            }
+
+            val alreadyCancelled = synchronized(cancelLock) {
+                if (cancelled.get()) {
+                    true
+                } else {
+                    activeConnector.set(connector)
+                    false
+                }
+            }
+            if (alreadyCancelled) {
+                runCatching { connector.close() }
+                throw SshAgentCancelledException()
+            }
+
+            val resp = try {
+                connector.rpc(command, body)
+                    ?: throw IOException("SSH agent returned no response")
+            } catch (e: Exception) {
+                if (cancelled.get()) {
+                    throw SshAgentCancelledException()
+                }
+                throw e
+            }
+
+            if (cancelled.get()) {
+                throw SshAgentCancelledException()
+            }
             if (resp.isEmpty() || resp[0] != SshAgentWire.SSH_AGENT_SIGN_RESPONSE) {
                 throw IOException(
                     "SSH agent refused to sign (resp=${resp.firstOrNull()?.toInt()?.and(0xff)}, " +
@@ -72,13 +142,24 @@ class SshAgentSigner {
             }
             SshAgentWire.decodeSignResponse(resp)
         } finally {
-            connector.close()
+            var toClose: Connector? = null
+            synchronized(cancelLock) {
+                completed = true
+                if (cancelled.get()) {
+                    // 清理线程中断位，防止 SwingWorker 等复用线程池线程污染后续任务
+                    Thread.interrupted()
+                }
+                toClose = activeConnector.getAndSet(null)
+            }
+            if (toClose != null) {
+                runCatching { toClose.close() }
+            }
         }
     }
 
     // ---- internals ----
 
-    private fun openConnector(): Connector {
+    protected open fun openConnector(): Connector {
         val factory = ConnectorFactory.getDefault()
             ?: throw IOException("No SSH agent connector factory available")
 

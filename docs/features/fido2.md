@@ -71,7 +71,7 @@ Termora 按照 OpenSSH `PROTOCOL.u2f` 规范原生支持以下两种硬件安全
 
 ### 交互弹窗、取消与跨设备保护
 
-- **系统原生弹窗免重复提示**：对 `usesSystemDialog == true` 的来源（Windows `webauthn.dll`、macOS Secure Enclave），`SwingFido2Interaction` 仅向终端与状态回调输出文字提示，不额外弹出冗余 Swing 模态框；Windows 端通过 `WebAuthNGetCancellationId` + `WebAuthNCancelCurrentOperation` 绑定取消操作。对 `libfido2` 来源（`usesSystemDialog == false`），由 Swing 展示可取消等待对话框、PIN 输入框（含剩余重试次数）及多设备选择器，并绑定 `fido_dev_cancel`。
+- **系统原生弹窗免重复提示**：对 `usesSystemDialog == true` 的来源（Windows `webauthn.dll`、macOS Secure Enclave），`SwingFido2Interaction` 仅向终端与状态回调输出文字提示，不额外弹出冗余 Swing 模态框；Windows 端通过 `WebAuthNGetCancellationId` + `WebAuthNCancelCurrentOperation` 绑定取消操作，并在进入阻塞的 `WebAuthNAuthenticator*` 调用前再检查一次取消（`webauthn.dll` 不会排队早于操作开始的取消请求）。对 `libfido2` 来源（`usesSystemDialog == false`），由 Swing 展示可取消等待对话框、PIN 输入框（含剩余重试次数）及多设备选择器，并绑定 `fido_dev_cancel`；PIN 读取后立即覆写清空密码框文档，不可取消的等待框忽略关闭窗口与 `Ctrl+W`。
 - **跨设备平台密钥拦截**：若同步配置将 `WINDOWS_HELLO` 密钥带到 macOS / Linux，或将 `MAC_SECURE_ENCLAVE` 密钥带到 Windows / Linux，`Fido2Service.sign()` 会在调用底层前直接拦截并抛出 `Fido2Exception.CapabilityUnavailable`，提示该密钥绑定原设备硬件、无法跨平台签名。
 
 ### 明确不支持的边界
@@ -80,7 +80,7 @@ Termora 按照 OpenSSH `PROTOCOL.u2f` 规范原生支持以下两种硬件安全
 | --- | --- | --- |
 | 云同步浏览器 Passkey（iCloud Keychain / Google Password Manager / Apple `ASAuthorization`） | 不支持 | 依赖 HTTPS 关联域与浏览器 WebAuthn 上下文，与 OpenSSH `application = "ssh:"` 及离线桌面 SSH 语义不兼容 |
 | `webauthn-sk-*` 客户端签名 | 不支持 | 仅支持标准 OpenSSH `sk-ssh-ed25519@openssh.com` 与 `sk-ecdsa-sha2-nistp256@openssh.com` |
-| Termora 主密码（Master Password）数据库解锁 | 不支持 | FIDO2 签名包含递增 `counter`（ECDSA 还含随机 nonce），同一 challenge 每次签名结果不同，无法确定性派生对称加密密钥（见 [主密码机制](master-password.md)） |
+| Termora 主密码（Master Password）数据库解锁 | 支持（`hmac-secret`） | `sk-*` 签名含递增 `counter` 不用于加密，改为通过专用 `hmac-secret` 凭据对随机 32B `salt` 派生确定性密钥封装 `DbSecret`（Windows 11 22H2+ 已支持外置钥匙与兼容版本 Windows Hello；macOS / Linux 待 `libfido2` 补全）（见 [主密码机制](master-password.md)） |
 | SSH 服务端主机密钥（`HostKey`） | 不修改 | `sk-*` 客户端硬件签名工厂仅注入客户端 `publickey` 用户认证（`SshAlgorithms.pubKeyAuthFactories()`），不改变服务端主机密钥协商策略 |
 | 安全密钥证书（`sk-*-cert-v01@openssh.com`） | 暂不支持 | 留待后续阶段与证书体系统一扩展 |
 | 远端 OpenSSH < 8.2 服务端 | 不支持 | 服务端未实现 `PROTOCOL.u2f` `sk-*` 公钥解析与验签 |
@@ -96,7 +96,7 @@ Termora 按照 OpenSSH `PROTOCOL.u2f` 规范原生支持以下两种硬件安全
 
 | 包 / 文件 | 可见性与职责 |
 | --- | --- |
-| `app.termora.fido2/Fido2Service.kt` | `public`；单例门面与测试构造入口，按 OS 装配 Provider、封装 `SwingFido2Interaction`、校验跨平台绑定密钥，提供 `probeAll` / `capabilitiesFor` / `enroll` / `sign` / `listResident` |
+| `app.termora.fido2/Fido2Service.kt` | `public`；无 `ApplicationScope` 锁竞争的全局单例门面与测试构造入口，按 OS 装配 Provider、封装 `SwingFido2Interaction`、校验跨平台绑定密钥，提供 `probeAll` / `capabilitiesFor` / `enroll` / `sign` / `listResident` / `enrollHmacSecret` / `evaluateHmacSecret` |
 | `app.termora.fido2/Fido2Models.kt` | `public`；算法、来源、操作、不可用原因、能力矩阵、`Fido2Flags`、请求/凭据/断言模型与 `Fido2Exception` 密封异常 |
 | `app.termora.fido2/Fido2Provider.kt` | `internal`；`Fido2Provider` 与 `Fido2Interaction` 内部契约 |
 | `app.termora.fido2.provider/AbstractFido2Provider.kt` | `internal`；双层门禁模板（OS 门禁 → 运行时探测缓存）、统一前置参数校验与等待生命周期 |

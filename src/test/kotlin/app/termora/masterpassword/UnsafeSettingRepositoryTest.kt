@@ -67,4 +67,32 @@ class UnsafeSettingRepositoryTest {
         repo.put("__X", "x")
         assertTrue(repo.getAll()["__X"] == "x")
     }
+
+    @Test
+    fun `get queries single key accurately among multiple rows`() {
+        val repo = newRepo()
+        repo.put("__K1", "v1")
+        repo.put("__K2", "v2")
+        repo.put("__K3", "v3")
+        assertEquals("v2", repo.get("__K2"))
+        assertNull(repo.get("__K4"))
+    }
+
+    @Test
+    fun `updateAtomically applies puts and removes in one transaction`() {
+        val repo = newRepo()
+        repo.put("__OLD_A", "a")
+        repo.put("__OLD_B", "b")
+        repo.put("__KEEP", "keep")
+
+        repo.updateAtomically(
+            puts = mapOf("__NEW" to "new-val", "__OLD_A" to "replaced"),
+            removes = listOf("__OLD_A", "__OLD_B"),
+        )
+
+        assertEquals("replaced", repo.get("__OLD_A"))
+        assertNull(repo.get("__OLD_B"))
+        assertEquals("new-val", repo.get("__NEW"))
+        assertEquals("keep", repo.get("__KEEP"))
+    }
 }

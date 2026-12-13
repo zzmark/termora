@@ -7,6 +7,10 @@ import app.termora.fido2.Fido2Credential
 import app.termora.fido2.Fido2EnrollRequest
 import app.termora.fido2.Fido2Exception
 import app.termora.fido2.Fido2Flags
+import app.termora.fido2.Fido2HmacCredential
+import app.termora.fido2.Fido2HmacEnrollRequest
+import app.termora.fido2.Fido2HmacSecretRequest
+import app.termora.fido2.Fido2HmacSecretResult
 import app.termora.fido2.Fido2Interaction
 import app.termora.fido2.Fido2Operation
 import app.termora.fido2.Fido2ProviderCapabilities
@@ -27,6 +31,7 @@ import com.sun.jna.ptr.PointerByReference
 import java.awt.Window
 import java.lang.ref.Reference
 import java.security.SecureRandom
+import java.util.Arrays
 
 /**
  * Low-level native gateway abstracting `ntdll.dll` and `webauthn.dll` calls so
@@ -53,12 +58,17 @@ internal interface WinWebAuthnGateway {
         val requireResidentKey: Boolean,
         val userVerificationRequirement: Int,
         val cancellationId: Guid.GUID?,
+        val coseAlgorithms: List<Int> = listOf(coseAlgorithm),
+        /** 在进入阻塞的原生调用前最后一次检查取消，弥补取消早于 webauthn.dll 注册操作时被忽略的窗口 */
+        val isCancelled: () -> Boolean = { false },
+        val requestHmacSecret: Boolean = false,
     )
 
     data class MakeCredentialResult(
         val authenticatorData: ByteArray,
         val attestationObject: ByteArray,
         val credentialId: ByteArray,
+        val hmacSecretCreated: Boolean = false,
     )
 
     data class GetAssertionParams(
@@ -71,12 +81,16 @@ internal interface WinWebAuthnGateway {
         val attachment: Int,
         val userVerificationRequirement: Int,
         val cancellationId: Guid.GUID?,
+        val hmacSecretSalt: ByteArray? = null,
+        /** 在进入阻塞的原生调用前最后一次检查取消，弥补取消早于 webauthn.dll 注册操作时被忽略的窗口 */
+        val isCancelled: () -> Boolean = { false },
     )
 
     data class GetAssertionResult(
         val authenticatorData: ByteArray,
         val signature: ByteArray,
         val credentialId: ByteArray,
+        val hmacSecretOutput: ByteArray? = null,
     )
 
     fun isWindowsHost(): Boolean
@@ -185,17 +199,22 @@ internal object JnaWinWebAuthnGateway : WinWebAuthnGateway {
             pwszDisplayName = WString(params.userDisplayName)
         }
 
-        val coseParam = WebAuthnCoseCredentialParameter().apply {
-            dwVersion = WinWebAuthnConstants.COSE_CREDENTIAL_PARAM_CURRENT_VERSION
-            pwszCredentialType = WString(WinWebAuthnConstants.CREDENTIAL_TYPE_PUBLIC_KEY)
-            lAlg = params.coseAlgorithm
-            write()
+        val algs = params.coseAlgorithms.ifEmpty { listOf(params.coseAlgorithm) }
+        @Suppress("UNCHECKED_CAST")
+        val coseArray = WebAuthnCoseCredentialParameter().toArray(algs.size) as Array<WebAuthnCoseCredentialParameter>
+        for ((index, alg) in algs.withIndex()) {
+            coseArray[index].apply {
+                dwVersion = WinWebAuthnConstants.COSE_CREDENTIAL_PARAM_CURRENT_VERSION
+                pwszCredentialType = WString(WinWebAuthnConstants.CREDENTIAL_TYPE_PUBLIC_KEY)
+                lAlg = alg
+                write()
+            }
         }
-        pinned.add(coseParam)
+        pinned.add(coseArray)
 
         val pubKeyCredParams = WebAuthnCoseCredentialParameters().apply {
-            cCredentialParameters = 1
-            pCredentialParameters = coseParam.pointer
+            cCredentialParameters = algs.size
+            pCredentialParameters = coseArray[0].pointer
         }
 
         val clientData = WebAuthnClientData().apply {
@@ -225,7 +244,23 @@ internal object JnaWinWebAuthnGateway : WinWebAuthnGateway {
             bPreferResidentKey = if (params.requireResidentKey) 1 else 0
         }
 
+        if (params.requestHmacSecret) {
+            val boolMem = Memory(4).apply { setInt(0, 1) }
+            pinned.add(boolMem)
+            val ext = WebAuthnExtension().apply {
+                pwszExtensionIdentifier = WString(WinWebAuthnConstants.EXTENSIONS_IDENTIFIER_HMAC_SECRET)
+                cbExtension = 4
+                pvExtension = boolMem
+                write()
+            }
+            pinned.add(ext)
+            options.Extensions.cExtensions = 1
+            options.Extensions.pExtensions = ext.pointer
+        }
+
         val hwnd = resolveOwnerHwnd(params.ownerWindow)
+        // webauthn.dll 不会排队早于操作开始的取消请求，因此在真正调用前再检查一次
+        if (params.isCancelled()) throw Fido2Exception.Cancelled()
         val outPtrRef = PointerByReference()
         val hr = try {
             WinWebAuthnBindings.webauthn.WebAuthNAuthenticatorMakeCredential(
@@ -255,6 +290,25 @@ internal object JnaWinWebAuthnGateway : WinWebAuthnGateway {
             }
 
             val attestation = WebAuthnCredentialAttestation(attestationPtr)
+            var hmacSecretCreated = false
+            if (attestation.dwVersion >= WinWebAuthnConstants.CREDENTIAL_ATTESTATION_VERSION_2) {
+                val attestationV2 = WebAuthnCredentialAttestationV2(attestationPtr)
+                val extCount = attestationV2.Extensions.cExtensions
+                val extPtr = attestationV2.Extensions.pExtensions
+                if (extCount > 0 && extPtr != null) {
+                    val structSize = WebAuthnExtensionOut().size()
+                    for (i in 0 until extCount) {
+                        val extOut = WebAuthnExtensionOut(extPtr.share(i.toLong() * structSize))
+                        val extId = WinWebAuthnBindings.readWideString(extOut.pwszExtensionIdentifier)
+                        if (extId == WinWebAuthnConstants.EXTENSIONS_IDENTIFIER_HMAC_SECRET &&
+                            extOut.cbExtension >= 4 &&
+                            extOut.pvExtension != null
+                        ) {
+                            hmacSecretCreated = extOut.pvExtension!!.getInt(0) != 0
+                        }
+                    }
+                }
+            }
             return WinWebAuthnGateway.MakeCredentialResult(
                 authenticatorData = WinWebAuthnBindings.readBytes(
                     attestation.pbAuthenticatorData,
@@ -268,6 +322,7 @@ internal object JnaWinWebAuthnGateway : WinWebAuthnGateway {
                     attestation.pbCredentialId,
                     attestation.cbCredentialId,
                 ),
+                hmacSecretCreated = hmacSecretCreated,
             )
         } finally {
             if (attestationPtr != null) {
@@ -320,30 +375,83 @@ internal object JnaWinWebAuthnGateway : WinWebAuthnGateway {
             pinned.add(cancellationGuid)
         }
 
-        val options = WebAuthnAuthenticatorGetAssertionOptions().apply {
-            dwVersion = WinWebAuthnConstants.GET_ASSERTION_OPTIONS_VERSION_4
-            dwTimeoutMilliseconds = WinWebAuthnConstants.DEFAULT_TIMEOUT_MS
-            dwAuthenticatorAttachment = params.attachment
-            dwUserVerificationRequirement = params.userVerificationRequirement
-            dwFlags = 0
-            pwszU2fAppId = null
-            pbU2fAppId = null
-            pCancellationId = cancellationGuid?.pointer
-            pAllowCredentialList = allowCredList.pointer
-        }
-
         val hwnd = resolveOwnerHwnd(params.ownerWindow)
+        // webauthn.dll 不会排队早于操作开始的取消请求，因此在真正调用前再检查一次
+        if (params.isCancelled()) throw Fido2Exception.Cancelled()
         val outPtrRef = PointerByReference()
-        val hr = try {
-            WinWebAuthnBindings.webauthn.WebAuthNAuthenticatorGetAssertion(
-                hWnd = hwnd,
-                pwszRpId = WString(params.rpId),
-                pWebAuthNClientData = clientData,
-                pWebAuthNGetAssertionOptions = options,
-                ppWebAuthNAssertion = outPtrRef,
-            )
-        } finally {
-            Reference.reachabilityFence(pinned)
+        val salt = params.hmacSecretSalt
+        val hr = if (salt == null) {
+            val options = WebAuthnAuthenticatorGetAssertionOptions().apply {
+                dwVersion = WinWebAuthnConstants.GET_ASSERTION_OPTIONS_VERSION_4
+                dwTimeoutMilliseconds = WinWebAuthnConstants.DEFAULT_TIMEOUT_MS
+                dwAuthenticatorAttachment = params.attachment
+                dwUserVerificationRequirement = params.userVerificationRequirement
+                dwFlags = 0
+                pwszU2fAppId = null
+                pbU2fAppId = null
+                pCancellationId = cancellationGuid?.pointer
+                pAllowCredentialList = allowCredList.pointer
+            }
+            try {
+                WinWebAuthnBindings.webauthn.WebAuthNAuthenticatorGetAssertion(
+                    hWnd = hwnd,
+                    pwszRpId = WString(params.rpId),
+                    pWebAuthNClientData = clientData,
+                    pWebAuthNGetAssertionOptions = options,
+                    ppWebAuthNAssertion = outPtrRef,
+                )
+            } finally {
+                Reference.reachabilityFence(pinned)
+            }
+        } else {
+            require(salt.size == WinWebAuthnConstants.CTAP_ONE_HMAC_SECRET_LENGTH) {
+                "hmac-secret salt must be ${WinWebAuthnConstants.CTAP_ONE_HMAC_SECRET_LENGTH} bytes, got ${salt.size}"
+            }
+            val saltMem = WinWebAuthnBindings.copyToNativeMemory(salt)
+            pinned.add(saltMem)
+            val hmacSalt = WebAuthnHmacSecretSalt().apply {
+                cbFirst = salt.size
+                pbFirst = saltMem
+                cbSecond = 0
+                pbSecond = null
+                write()
+            }
+            pinned.add(hmacSalt)
+            val hmacSaltValues = WebAuthnHmacSecretSaltValues().apply {
+                pGlobalHmacSalt = hmacSalt.pointer
+                cCredWithHmacSecretSaltList = 0
+                pCredWithHmacSecretSaltList = null
+                write()
+            }
+            pinned.add(hmacSaltValues)
+            val optionsV6 = WebAuthnAuthenticatorGetAssertionOptionsV6().apply {
+                dwVersion = WinWebAuthnConstants.GET_ASSERTION_OPTIONS_VERSION_6
+                dwTimeoutMilliseconds = WinWebAuthnConstants.DEFAULT_TIMEOUT_MS
+                dwAuthenticatorAttachment = params.attachment
+                dwUserVerificationRequirement = params.userVerificationRequirement
+                // Pass raw 32-byte CTAP2 hmac-secret salt directly instead of hashing as WebAuthn PRF input.
+                dwFlags = WinWebAuthnConstants.AUTHENTICATOR_HMAC_SECRET_VALUES_FLAG
+                pwszU2fAppId = null
+                pbU2fAppId = null
+                pCancellationId = cancellationGuid?.pointer
+                pAllowCredentialList = allowCredList.pointer
+                dwCredLargeBlobOperation = WinWebAuthnConstants.CRED_LARGE_BLOB_OPERATION_NONE
+                cbCredLargeBlob = 0
+                pbCredLargeBlob = null
+                pHmacSecretSaltValues = hmacSaltValues.pointer
+                bBrowserInPrivateMode = 0
+            }
+            try {
+                WinWebAuthnBindings.webauthn.WebAuthNAuthenticatorGetAssertion(
+                    hWnd = hwnd,
+                    pwszRpId = WString(params.rpId),
+                    pWebAuthNClientData = clientData,
+                    pWebAuthNGetAssertionOptions = optionsV6,
+                    ppWebAuthNAssertion = outPtrRef,
+                )
+            } finally {
+                Reference.reachabilityFence(pinned)
+            }
         }
 
         val assertionPtr = outPtrRef.value
@@ -360,6 +468,17 @@ internal object JnaWinWebAuthnGateway : WinWebAuthnGateway {
             }
 
             val assertion = WebAuthnAssertion(assertionPtr)
+            var hmacSecretOutput: ByteArray? = null
+            if (salt != null && assertion.dwVersion >= WinWebAuthnConstants.ASSERTION_VERSION_3) {
+                val assertionV3 = WebAuthnAssertionV3(assertionPtr)
+                val outSaltPtr = assertionV3.pHmacSecret
+                if (outSaltPtr != null) {
+                    val outSalt = WebAuthnHmacSecretSalt(outSaltPtr)
+                    if (outSalt.pbFirst != null && outSalt.cbFirst > 0) {
+                        hmacSecretOutput = WinWebAuthnBindings.readBytes(outSalt.pbFirst, outSalt.cbFirst)
+                    }
+                }
+            }
             return WinWebAuthnGateway.GetAssertionResult(
                 authenticatorData = WinWebAuthnBindings.readBytes(
                     assertion.pbAuthenticatorData,
@@ -373,6 +492,7 @@ internal object JnaWinWebAuthnGateway : WinWebAuthnGateway {
                     assertion.Credential.pbId,
                     assertion.Credential.cbId,
                 ),
+                hmacSecretOutput = hmacSecretOutput,
             )
         } finally {
             if (assertionPtr != null) {
@@ -500,6 +620,7 @@ internal class WinWebAuthnProvider(
                 Fido2Operation.ENROLL to okStatus,
                 Fido2Operation.SIGN to okStatus,
                 Fido2Operation.LIST_RESIDENT to listResidentStatus,
+                Fido2Operation.HMAC_SECRET to okStatus,
             ),
             supportsResidentOption = true,
             supportsVerifyRequiredOption = true,
@@ -548,6 +669,7 @@ internal class WinWebAuthnProvider(
                     requireResidentKey = request.residentKey,
                     userVerificationRequirement = uvRequirement,
                     cancellationId = cancellationId,
+                    isCancelled = { cancelContext.isCancelled },
                 ),
             )
         } catch (e: NativeWinWebAuthnException) {
@@ -654,6 +776,7 @@ internal class WinWebAuthnProvider(
                     attachment = attachmentForSource(),
                     userVerificationRequirement = uvRequirement,
                     cancellationId = cancellationId,
+                    isCancelled = { cancelContext.isCancelled },
                 ),
             )
         } catch (e: NativeWinWebAuthnException) {
@@ -706,6 +829,183 @@ internal class WinWebAuthnProvider(
             source = source,
             operation = Fido2Operation.LIST_RESIDENT,
             message = "Windows webauthn.dll does not support listing resident keys without raw HID access",
+        )
+    }
+
+    override fun doEnrollHmacSecret(
+        request: Fido2HmacEnrollRequest,
+        interaction: Fido2Interaction,
+        cancelContext: CancelContext,
+    ): Fido2HmacCredential {
+        val cancellationId = gateway.getCancellationId()
+        if (cancellationId != null) {
+            cancelContext.registerCancelHandler { gateway.cancelCurrentOperation(cancellationId) }
+        }
+        if (cancelContext.isCancelled) {
+            throw Fido2Exception.Cancelled()
+        }
+
+        val userId = ByteArray(32).also { secureRandom.nextBytes(it) }
+        val challenge = ByteArray(32).also { secureRandom.nextBytes(it) }
+        val displayUser = request.userName.ifBlank { "termora" }
+        val effectiveUv = request.requireUserVerification || source == Fido2Source.WINDOWS_HELLO
+        val uvRequirement = if (effectiveUv) {
+            WinWebAuthnConstants.USER_VERIFICATION_REQUIRED
+        } else {
+            WinWebAuthnConstants.USER_VERIFICATION_DISCOURAGED
+        }
+        val algs = if (source == Fido2Source.WINDOWS_HELLO) {
+            listOf(Fido2Algorithm.ECDSA_P256.coseAlg)
+        } else {
+            listOf(Fido2Algorithm.ECDSA_P256.coseAlg, Fido2Algorithm.ED25519.coseAlg)
+        }
+
+        val nativeResult = try {
+            gateway.makeCredential(
+                WinWebAuthnGateway.MakeCredentialParams(
+                    ownerWindow = interaction.ownerWindow(),
+                    rpId = request.application,
+                    rpName = request.application,
+                    userId = userId,
+                    userName = displayUser,
+                    userDisplayName = displayUser,
+                    coseAlgorithm = algs.first(),
+                    coseAlgorithms = algs,
+                    clientDataRaw = challenge,
+                    hashAlgId = WinWebAuthnConstants.HASH_ALGORITHM_SHA_256,
+                    attachment = attachmentForSource(),
+                    requireResidentKey = request.residentKey,
+                    userVerificationRequirement = uvRequirement,
+                    cancellationId = cancellationId,
+                    isCancelled = { cancelContext.isCancelled },
+                    requestHmacSecret = true,
+                ),
+            )
+        } catch (e: NativeWinWebAuthnException) {
+            throw mapNativeException(e, Fido2Operation.HMAC_SECRET)
+        }
+
+        if (!nativeResult.hmacSecretCreated) {
+            throw Fido2Exception.CapabilityUnavailable(
+                reason = Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
+                source = source,
+                operation = Fido2Operation.HMAC_SECRET,
+                message = "The selected authenticator does not support CTAP2 hmac-secret extension",
+            )
+        }
+
+        val parsedAuthData = when {
+            nativeResult.authenticatorData.isNotEmpty() ->
+                runCatching { CborCoseParser.parseAuthenticatorData(nativeResult.authenticatorData) }.getOrNull()
+            nativeResult.attestationObject.isNotEmpty() ->
+                runCatching { CborCoseParser.parseAttestationObject(nativeResult.attestationObject) }.getOrNull()
+            else -> null
+        }
+        if (effectiveUv) {
+            val uvVerified = parsedAuthData != null &&
+                Fido2Flags.hasFlag(parsedAuthData.flags, Fido2Flags.USER_VERIFICATION)
+            if (!uvVerified) {
+                throw Fido2Exception.OperationFailed(
+                    message = "User verification was required during hmac-secret enrollment, " +
+                        "but authenticator did not verify the user",
+                )
+            }
+        }
+
+        val credentialId = when {
+            nativeResult.credentialId.isNotEmpty() -> nativeResult.credentialId
+            parsedAuthData?.credentialId != null && parsedAuthData.credentialId.isNotEmpty() ->
+                parsedAuthData.credentialId
+            else -> null
+        }?.takeIf { it.isNotEmpty() }
+            ?: throw Fido2Exception.OperationFailed(
+                message = "WebAuthn hmac-secret enrollment response did not include a credential ID",
+            )
+
+        return Fido2HmacCredential(
+            source = source,
+            application = request.application,
+            credentialId = credentialId,
+            requireUserVerification = effectiveUv,
+            label = displayUser,
+        )
+    }
+
+    override fun doEvaluateHmacSecret(
+        request: Fido2HmacSecretRequest,
+        interaction: Fido2Interaction,
+        cancelContext: CancelContext,
+    ): Fido2HmacSecretResult {
+        val cancellationId = gateway.getCancellationId()
+        if (cancellationId != null) {
+            cancelContext.registerCancelHandler { gateway.cancelCurrentOperation(cancellationId) }
+        }
+        if (cancelContext.isCancelled) {
+            throw Fido2Exception.Cancelled()
+        }
+
+        val credential = request.credential
+        val challenge = ByteArray(32).also { secureRandom.nextBytes(it) }
+        val effectiveUv = credential.requireUserVerification || source == Fido2Source.WINDOWS_HELLO
+        val uvRequirement = if (effectiveUv) {
+            WinWebAuthnConstants.USER_VERIFICATION_REQUIRED
+        } else {
+            WinWebAuthnConstants.USER_VERIFICATION_DISCOURAGED
+        }
+
+        val nativeResult = try {
+            gateway.getAssertion(
+                WinWebAuthnGateway.GetAssertionParams(
+                    ownerWindow = interaction.ownerWindow(),
+                    rpId = credential.application,
+                    clientDataRaw = challenge,
+                    hashAlgId = WinWebAuthnConstants.HASH_ALGORITHM_SHA_256,
+                    allowCredentialId = credential.credentialId,
+                    transports = transportsForSource(),
+                    attachment = attachmentForSource(),
+                    userVerificationRequirement = uvRequirement,
+                    cancellationId = cancellationId,
+                    isCancelled = { cancelContext.isCancelled },
+                    hmacSecretSalt = request.salt,
+                ),
+            )
+        } catch (e: NativeWinWebAuthnException) {
+            throw mapNativeException(e, Fido2Operation.HMAC_SECRET)
+        }
+
+        val output = nativeResult.hmacSecretOutput
+            ?: throw Fido2Exception.CapabilityUnavailable(
+                reason = Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
+                source = source,
+                operation = Fido2Operation.HMAC_SECRET,
+                message = "Authenticator did not return an hmac-secret output",
+            )
+        if (output.size != WinWebAuthnConstants.CTAP_ONE_HMAC_SECRET_LENGTH) {
+            val size = output.size
+            Arrays.fill(output, 0.toByte())
+            throw Fido2Exception.OperationFailed(
+                message = "Unexpected hmac-secret output length: expected ${WinWebAuthnConstants.CTAP_ONE_HMAC_SECRET_LENGTH}, got $size",
+            )
+        }
+
+        val userVerified = if (nativeResult.authenticatorData.isNotEmpty()) {
+            val parsed = runCatching { CborCoseParser.parseAuthenticatorData(nativeResult.authenticatorData) }.getOrNull()
+            parsed != null && Fido2Flags.hasFlag(parsed.flags, Fido2Flags.USER_VERIFICATION)
+        } else {
+            false
+        }
+
+        if (effectiveUv && !userVerified) {
+            Arrays.fill(output, 0.toByte())
+            throw Fido2Exception.OperationFailed(
+                message = "User verification was required for hmac-secret evaluation, " +
+                    "but authenticator did not verify the user",
+            )
+        }
+
+        return Fido2HmacSecretResult(
+            secret = output,
+            userVerified = userVerified,
         )
     }
 

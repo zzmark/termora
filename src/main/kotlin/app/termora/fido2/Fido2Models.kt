@@ -40,6 +40,7 @@ enum class Fido2Operation {
     ENROLL,
     SIGN,
     LIST_RESIDENT,
+    HMAC_SECRET,
 }
 
 /**
@@ -357,4 +358,109 @@ sealed class Fido2Exception(
         message: String,
         cause: Throwable? = null,
     ) : Fido2Exception(message, cause)
+}
+
+/**
+ * Parameters for creating (enrolling) a FIDO2 credential with CTAP2 `hmac-secret` support.
+ */
+data class Fido2HmacEnrollRequest(
+    val source: Fido2Source,
+    val application: String = "termora:master-password",
+    val userName: String = "termora",
+    val requireUserVerification: Boolean = false,
+    val residentKey: Boolean = false,
+)
+
+/**
+ * Enrolled FIDO2 credential capable of evaluating deterministic `hmac-secret` outputs.
+ */
+data class Fido2HmacCredential(
+    val source: Fido2Source,
+    val application: String,
+    val credentialId: ByteArray,
+    val requireUserVerification: Boolean,
+    val label: String = "",
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is Fido2HmacCredential) return false
+        return source == other.source &&
+            application == other.application &&
+            credentialId.contentEquals(other.credentialId) &&
+            requireUserVerification == other.requireUserVerification &&
+            label == other.label
+    }
+
+    override fun hashCode(): Int {
+        var result = source.hashCode()
+        result = 31 * result + application.hashCode()
+        result = 31 * result + credentialId.contentHashCode()
+        result = 31 * result + requireUserVerification.hashCode()
+        result = 31 * result + label.hashCode()
+        return result
+    }
+
+    override fun toString(): String {
+        return "Fido2HmacCredential(source=$source, application='$application', credentialIdSize=${credentialId.size}, requireUserVerification=$requireUserVerification, label='$label')"
+    }
+}
+
+/**
+ * Parameters for evaluating deterministic `hmac-secret` output for a 32-byte raw [salt].
+ */
+data class Fido2HmacSecretRequest(
+    val credential: Fido2HmacCredential,
+    val salt: ByteArray,
+) {
+    init {
+        require(salt.size == 32) {
+            "FIDO2 hmac-secret salt must be 32 bytes, got ${salt.size}"
+        }
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is Fido2HmacSecretRequest) return false
+        return credential == other.credential && salt.contentEquals(other.salt)
+    }
+
+    override fun hashCode(): Int {
+        var result = credential.hashCode()
+        result = 31 * result + salt.contentHashCode()
+        return result
+    }
+
+    override fun toString(): String {
+        return "Fido2HmacSecretRequest(credential=$credential, saltSize=${salt.size})"
+    }
+}
+
+/**
+ * Deterministic 32-byte `hmac-secret` output returned by a FIDO2 authenticator.
+ */
+data class Fido2HmacSecretResult(
+    val secret: ByteArray,
+    val userVerified: Boolean,
+) {
+    init {
+        require(secret.size == 32) {
+            "FIDO2 hmac-secret output must be 32 bytes, got ${secret.size}"
+        }
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is Fido2HmacSecretResult) return false
+        return secret.contentEquals(other.secret) && userVerified == other.userVerified
+    }
+
+    override fun hashCode(): Int {
+        var result = secret.contentHashCode()
+        result = 31 * result + userVerified.hashCode()
+        return result
+    }
+
+    override fun toString(): String {
+        return "Fido2HmacSecretResult(secretSize=${secret.size}, userVerified=$userVerified)"
+    }
 }

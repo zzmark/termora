@@ -1,20 +1,44 @@
 package app.termora.fido2
 
+import app.termora.fido2.Fido2Algorithm
+import app.termora.fido2.Fido2Assertion
+import app.termora.fido2.Fido2CapabilityStatus
+import app.termora.fido2.Fido2Credential
+import app.termora.fido2.Fido2EnrollRequest
+import app.termora.fido2.Fido2Exception
+import app.termora.fido2.Fido2Flags
+import app.termora.fido2.Fido2HmacCredential
+import app.termora.fido2.Fido2HmacEnrollRequest
+import app.termora.fido2.Fido2HmacSecretRequest
+import app.termora.fido2.Fido2Interaction
+import app.termora.fido2.Fido2Operation
+import app.termora.fido2.Fido2ProviderCapabilities
+import app.termora.fido2.Fido2SignRequest
+import app.termora.fido2.Fido2Source
+import app.termora.fido2.Fido2UnavailableReason
 import app.termora.fido2.provider.windows.JnaWinWebAuthnGateway
 import app.termora.fido2.provider.windows.NativeWinWebAuthnException
 import app.termora.fido2.provider.windows.RtlOsVersionInfoW
 import app.termora.fido2.provider.windows.WebAuthnAssertion
+import app.termora.fido2.provider.windows.WebAuthnAssertionV3
 import app.termora.fido2.provider.windows.WebAuthnAuthenticatorGetAssertionOptions
+import app.termora.fido2.provider.windows.WebAuthnAuthenticatorGetAssertionOptionsV6
 import app.termora.fido2.provider.windows.WebAuthnAuthenticatorMakeCredentialOptions
 import app.termora.fido2.provider.windows.WebAuthnClientData
 import app.termora.fido2.provider.windows.WebAuthnCoseCredentialParameter
 import app.termora.fido2.provider.windows.WebAuthnCoseCredentialParameters
+import app.termora.fido2.provider.windows.WebAuthnCredWithHmacSecretSalt
 import app.termora.fido2.provider.windows.WebAuthnCredential
 import app.termora.fido2.provider.windows.WebAuthnCredentialAttestation
+import app.termora.fido2.provider.windows.WebAuthnCredentialAttestationV2
 import app.termora.fido2.provider.windows.WebAuthnCredentialEx
 import app.termora.fido2.provider.windows.WebAuthnCredentialList
 import app.termora.fido2.provider.windows.WebAuthnCredentials
+import app.termora.fido2.provider.windows.WebAuthnExtension
+import app.termora.fido2.provider.windows.WebAuthnExtensionOut
 import app.termora.fido2.provider.windows.WebAuthnExtensions
+import app.termora.fido2.provider.windows.WebAuthnHmacSecretSalt
+import app.termora.fido2.provider.windows.WebAuthnHmacSecretSaltValues
 import app.termora.fido2.provider.windows.WebAuthnRpEntityInformation
 import app.termora.fido2.provider.windows.WebAuthnUserEntityInformation
 import app.termora.fido2.provider.windows.WinWebAuthnConstants
@@ -169,6 +193,7 @@ class WinWebAuthnProviderTest {
         assertEquals(setOf(Fido2Algorithm.ED25519, Fido2Algorithm.ECDSA_P256), usbCaps.supportedAlgorithms)
         assertTrue(usbCaps.operationStatus(Fido2Operation.ENROLL).available)
         assertTrue(usbCaps.operationStatus(Fido2Operation.SIGN).available)
+        assertTrue(usbCaps.operationStatus(Fido2Operation.HMAC_SECRET).available)
         assertEquals(
             Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
             usbCaps.operationStatus(Fido2Operation.LIST_RESIDENT).reason,
@@ -181,6 +206,7 @@ class WinWebAuthnProviderTest {
         assertTrue(helloCaps.available)
         assertTrue(helloCaps.usesSystemDialog)
         assertEquals(setOf(Fido2Algorithm.ECDSA_P256), helloCaps.supportedAlgorithms)
+        assertTrue(helloCaps.operationStatus(Fido2Operation.HMAC_SECRET).available)
         assertEquals(
             Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
             helloCaps.operationStatus(Fido2Operation.LIST_RESIDENT).reason,
@@ -401,6 +427,17 @@ class WinWebAuthnProviderTest {
         }
         assertEquals(1, gw.cancelledGuids.size)
 
+        // The gateway receives a live cancellation probe, checked right before the blocking native call
+        gw.getAssertionHandler = { params ->
+            assertFalse(params.isCancelled())
+            interaction.lastCancel?.invoke()
+            assertTrue(params.isCancelled())
+            throw NativeWinWebAuthnException(WinWebAuthnConstants.NTE_USER_CANCELLED, "NotAllowedError", "cancelled")
+        }
+        assertFailsWith<Fido2Exception.Cancelled> {
+            provider.sign(Fido2SignRequest(cred, byteArrayOf(1)), interaction)
+        }
+
         // Device not found
         gw.getAssertionHandler = {
             throw NativeWinWebAuthnException(WinWebAuthnConstants.NTE_DEVICE_NOT_FOUND, "NotAllowedError", "no device")
@@ -437,6 +474,219 @@ class WinWebAuthnProviderTest {
     }
 
     @Test
+    fun `enrolls and evaluates hmac-secret deterministically on EXTERNAL_USB and WINDOWS_HELLO`() {
+        val credId = byteArrayOf(0x11, 0x22, 0x33, 0x44)
+        val salt = ByteArray(32) { (it + 1).toByte() }
+        val expectedSecret = ByteArray(32) { (0xA0 + it).toByte() }
+        val interaction = TestInteraction()
+
+        val gw = FakeWinWebAuthnGateway(
+            makeCredentialHandler = {
+                WinWebAuthnGateway.MakeCredentialResult(
+                    authenticatorData = CborCoseParserTest.buildAuthData(
+                        rpIdHash = ByteArray(32) { 0x11 },
+                        flags = 0x05.toByte(),
+                        signCount = 0L,
+                    ),
+                    attestationObject = ByteArray(0),
+                    credentialId = credId,
+                    hmacSecretCreated = true,
+                )
+            },
+            getAssertionHandler = {
+                WinWebAuthnGateway.GetAssertionResult(
+                    authenticatorData = CborCoseParserTest.buildAuthData(
+                        rpIdHash = ByteArray(32) { 0x11 },
+                        flags = 0x05.toByte(),
+                        signCount = 1L,
+                    ),
+                    signature = ByteArray(64),
+                    credentialId = credId,
+                    hmacSecretOutput = expectedSecret,
+                )
+            },
+        )
+
+        val usbProvider = WinWebAuthnProvider(Fido2Source.EXTERNAL_USB, gateway = gw)
+        val usbCred = usbProvider.enrollHmacSecret(
+            Fido2HmacEnrollRequest(
+                source = Fido2Source.EXTERNAL_USB,
+                application = "termora:master-password",
+                userName = "YubiKey",
+                requireUserVerification = true,
+            ),
+            interaction,
+        )
+        val enrollParams = assertNotNull(gw.lastMakeCredentialParams)
+        assertTrue(enrollParams.requestHmacSecret)
+        assertEquals(listOf(Fido2Algorithm.ECDSA_P256.coseAlg, Fido2Algorithm.ED25519.coseAlg), enrollParams.coseAlgorithms)
+        assertEquals(WinWebAuthnConstants.USER_VERIFICATION_REQUIRED, enrollParams.userVerificationRequirement)
+        assertContentEquals(credId, usbCred.credentialId)
+        assertTrue(usbCred.requireUserVerification)
+
+        val res = usbProvider.evaluateHmacSecret(Fido2HmacSecretRequest(usbCred, salt), interaction)
+        val evalParams = assertNotNull(gw.lastGetAssertionParams)
+        assertContentEquals(salt, evalParams.hmacSecretSalt)
+        assertEquals(WinWebAuthnConstants.USER_VERIFICATION_REQUIRED, evalParams.userVerificationRequirement)
+        assertContentEquals(expectedSecret, res.secret)
+        assertTrue(res.userVerified)
+
+        // Windows Hello forces P-256 and UV_REQUIRED
+        val helloProvider = WinWebAuthnProvider(Fido2Source.WINDOWS_HELLO, gateway = gw)
+        val helloCred = helloProvider.enrollHmacSecret(
+            Fido2HmacEnrollRequest(
+                source = Fido2Source.WINDOWS_HELLO,
+                requireUserVerification = false,
+            ),
+            interaction,
+        )
+        assertTrue(helloCred.requireUserVerification)
+        assertEquals(listOf(Fido2Algorithm.ECDSA_P256.coseAlg), gw.lastMakeCredentialParams?.coseAlgorithms)
+        assertEquals(WinWebAuthnConstants.USER_VERIFICATION_REQUIRED, gw.lastMakeCredentialParams?.userVerificationRequirement)
+
+        // Missing hmacSecretCreated -> CapabilityUnavailable
+        gw.makeCredentialHandler = {
+            WinWebAuthnGateway.MakeCredentialResult(
+                authenticatorData = ByteArray(0),
+                attestationObject = ByteArray(0),
+                credentialId = credId,
+                hmacSecretCreated = false,
+            )
+        }
+        assertFailsWith<Fido2Exception.CapabilityUnavailable> {
+            usbProvider.enrollHmacSecret(Fido2HmacEnrollRequest(Fido2Source.EXTERNAL_USB), interaction)
+        }
+
+        // Missing hmacSecretOutput -> CapabilityUnavailable; wrong length -> OperationFailed
+        gw.getAssertionHandler = {
+            WinWebAuthnGateway.GetAssertionResult(ByteArray(0), ByteArray(0), credId, hmacSecretOutput = null)
+        }
+        assertFailsWith<Fido2Exception.CapabilityUnavailable> {
+            usbProvider.evaluateHmacSecret(Fido2HmacSecretRequest(usbCred, salt), interaction)
+        }
+        gw.getAssertionHandler = {
+            WinWebAuthnGateway.GetAssertionResult(ByteArray(0), ByteArray(0), credId, hmacSecretOutput = ByteArray(16))
+        }
+        assertFailsWith<Fido2Exception.OperationFailed> {
+            usbProvider.evaluateHmacSecret(Fido2HmacSecretRequest(usbCred, salt), interaction)
+        }
+    }
+
+    @Test
+    fun `rejects missing UV flag during hmac-secret enroll and evaluate when UV is required`() {
+        val credId = byteArrayOf(0x11, 0x22, 0x33, 0x44)
+        val salt = ByteArray(32) { (it + 1).toByte() }
+        val interaction = TestInteraction()
+        val upOnlyAuthData = CborCoseParserTest.buildAuthData(
+            rpIdHash = ByteArray(32) { 0x11 },
+            flags = 0x01.toByte(), // UP only, UV = false
+            signCount = 1L,
+        )
+        val leakedSecret = ByteArray(32) { 0x7F }
+
+        val gw = FakeWinWebAuthnGateway(
+            makeCredentialHandler = {
+                WinWebAuthnGateway.MakeCredentialResult(
+                    authenticatorData = upOnlyAuthData,
+                    attestationObject = ByteArray(0),
+                    credentialId = credId,
+                    hmacSecretCreated = true,
+                )
+            },
+            getAssertionHandler = {
+                WinWebAuthnGateway.GetAssertionResult(
+                    authenticatorData = upOnlyAuthData,
+                    signature = ByteArray(64),
+                    credentialId = credId,
+                    hmacSecretOutput = leakedSecret,
+                )
+            },
+        )
+
+        val usbProvider = WinWebAuthnProvider(Fido2Source.EXTERNAL_USB, gateway = gw)
+        val helloProvider = WinWebAuthnProvider(Fido2Source.WINDOWS_HELLO, gateway = gw)
+
+        // Enroll with UV required -> rejected for UP-only flags=0x01 and for empty authData
+        assertFailsWith<Fido2Exception.OperationFailed> {
+            usbProvider.enrollHmacSecret(
+                Fido2HmacEnrollRequest(Fido2Source.EXTERNAL_USB, requireUserVerification = true),
+                interaction,
+            )
+        }
+        assertFailsWith<Fido2Exception.OperationFailed> {
+            helloProvider.enrollHmacSecret(
+                Fido2HmacEnrollRequest(Fido2Source.WINDOWS_HELLO, requireUserVerification = false),
+                interaction,
+            )
+        }
+        gw.makeCredentialHandler = {
+            WinWebAuthnGateway.MakeCredentialResult(
+                authenticatorData = ByteArray(0),
+                attestationObject = ByteArray(0),
+                credentialId = credId,
+                hmacSecretCreated = true,
+            )
+        }
+        assertFailsWith<Fido2Exception.OperationFailed> {
+            usbProvider.enrollHmacSecret(
+                Fido2HmacEnrollRequest(Fido2Source.EXTERNAL_USB, requireUserVerification = true),
+                interaction,
+            )
+        }
+
+        // Enroll without UV requirement on USB -> accepts flags=0x01
+        gw.makeCredentialHandler = {
+            WinWebAuthnGateway.MakeCredentialResult(
+                authenticatorData = upOnlyAuthData,
+                attestationObject = ByteArray(0),
+                credentialId = credId,
+                hmacSecretCreated = true,
+            )
+        }
+        val noUvCred = usbProvider.enrollHmacSecret(
+            Fido2HmacEnrollRequest(Fido2Source.EXTERNAL_USB, requireUserVerification = false),
+            interaction,
+        )
+        assertFalse(noUvCred.requireUserVerification)
+
+        // Evaluate with UV required -> rejects flags=0x01 and zeroizes returned secret buffer
+        val uvCred = Fido2HmacCredential(
+            source = Fido2Source.EXTERNAL_USB,
+            application = "termora:master-password",
+            credentialId = credId,
+            requireUserVerification = true,
+        )
+        assertFailsWith<Fido2Exception.OperationFailed> {
+            usbProvider.evaluateHmacSecret(Fido2HmacSecretRequest(uvCred, salt), interaction)
+        }
+        assertContentEquals(ByteArray(32), leakedSecret)
+
+        val helloCred = Fido2HmacCredential(
+            source = Fido2Source.WINDOWS_HELLO,
+            application = "termora:master-password",
+            credentialId = credId,
+            requireUserVerification = false,
+        )
+        val helloSecret = ByteArray(32) { 0x5A }
+        gw.getAssertionHandler = {
+            WinWebAuthnGateway.GetAssertionResult(upOnlyAuthData, ByteArray(64), credId, helloSecret)
+        }
+        assertFailsWith<Fido2Exception.OperationFailed> {
+            helloProvider.evaluateHmacSecret(Fido2HmacSecretRequest(helloCred, salt), interaction)
+        }
+        assertContentEquals(ByteArray(32), helloSecret)
+
+        // Evaluate without UV requirement on USB -> accepts flags=0x01 and returns userVerified=false
+        val usbSecret = ByteArray(32) { 0x33 }
+        gw.getAssertionHandler = {
+            WinWebAuthnGateway.GetAssertionResult(upOnlyAuthData, ByteArray(64), credId, usbSecret)
+        }
+        val ok = usbProvider.evaluateHmacSecret(Fido2HmacSecretRequest(noUvCred, salt), interaction)
+        assertFalse(ok.userVerified)
+        assertContentEquals(ByteArray(32) { 0x33 }, ok.secret)
+    }
+
+    @Test
     fun `verifies JNA struct sizes, layout, and live Windows ntdll and webauthn bindings`() {
         Assumptions.assumeTrue(SystemInfo.isWindows, "Live Windows WebAuthn JNA test runs on Windows only")
 
@@ -459,6 +709,14 @@ class WinWebAuthnProviderTest {
         val assertOpts = WebAuthnAuthenticatorGetAssertionOptions().also { it.write() }
         val attestation = WebAuthnCredentialAttestation().also { it.write() }
         val assertion = WebAuthnAssertion().also { it.write() }
+        val ext = WebAuthnExtension().also { it.write() }
+        val extOut = WebAuthnExtensionOut().also { it.write() }
+        val hmacSalt = WebAuthnHmacSecretSalt().also { it.write() }
+        val credWithSalt = WebAuthnCredWithHmacSecretSalt().also { it.write() }
+        val hmacSaltValues = WebAuthnHmacSecretSaltValues().also { it.write() }
+        val assertOptsV6 = WebAuthnAuthenticatorGetAssertionOptionsV6().also { it.write() }
+        val attestationV2 = WebAuthnCredentialAttestationV2().also { it.write() }
+        val assertionV3 = WebAuthnAssertionV3().also { it.write() }
 
         if (Native.POINTER_SIZE == 8) {
             assertEquals(32, rpInfo.size())
@@ -475,6 +733,14 @@ class WinWebAuthnProviderTest {
             assertEquals(88, assertOpts.size())
             assertEquals(96, attestation.size())
             assertEquals(72, assertion.size())
+            assertEquals(24, ext.size())
+            assertEquals(24, extOut.size())
+            assertEquals(32, hmacSalt.size())
+            assertEquals(24, credWithSalt.size())
+            assertEquals(24, hmacSaltValues.size())
+            assertEquals(120, assertOptsV6.size())
+            assertEquals(112, attestationV2.size())
+            assertEquals(120, assertionV3.size())
         }
 
         // Live non-interactive Win32 calls on Windows host

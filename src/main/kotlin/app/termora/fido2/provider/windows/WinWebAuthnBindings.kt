@@ -36,8 +36,18 @@ internal object WinWebAuthnConstants {
     /** `WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS_VERSION_4` (supported by API >= 2). */
     const val GET_ASSERTION_OPTIONS_VERSION_4 = 4
 
+    /** `WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS_VERSION_6` (supported by API >= 4). */
+    const val GET_ASSERTION_OPTIONS_VERSION_6 = 6
+
+    const val CREDENTIAL_ATTESTATION_VERSION_2 = 2
+    const val ASSERTION_VERSION_3 = 3
+
     const val CREDENTIAL_TYPE_PUBLIC_KEY = "public-key"
     const val HASH_ALGORITHM_SHA_256 = "SHA-256"
+    const val EXTENSIONS_IDENTIFIER_HMAC_SECRET = "hmac-secret"
+    const val AUTHENTICATOR_HMAC_SECRET_VALUES_FLAG = 0x00100000
+    const val CTAP_ONE_HMAC_SECRET_LENGTH = 32
+    const val CRED_LARGE_BLOB_OPERATION_NONE = 0
 
     const val AUTHENTICATOR_ATTACHMENT_ANY = 0
     const val AUTHENTICATOR_ATTACHMENT_PLATFORM = 1
@@ -269,6 +279,90 @@ internal open class WebAuthnExtensions : Structure() {
 }
 
 /**
+ * Input `WEBAUTHN_EXTENSION` (`webauthn.h`).
+ */
+@Structure.FieldOrder(
+    "pwszExtensionIdentifier",
+    "cbExtension",
+    "pvExtension",
+)
+internal open class WebAuthnExtension : Structure() {
+    @JvmField var pwszExtensionIdentifier: WString? = null
+    @JvmField var cbExtension: Int = 0
+    @JvmField var pvExtension: Pointer? = null
+}
+
+/**
+ * Output `WEBAUTHN_EXTENSION` (`webauthn.h`) read from native OS memory.
+ */
+@Structure.FieldOrder(
+    "pwszExtensionIdentifier",
+    "cbExtension",
+    "pvExtension",
+)
+internal open class WebAuthnExtensionOut : Structure {
+    @JvmField var pwszExtensionIdentifier: Pointer? = null
+    @JvmField var cbExtension: Int = 0
+    @JvmField var pvExtension: Pointer? = null
+
+    constructor() : super()
+
+    constructor(pointer: Pointer) : super(pointer) {
+        read()
+    }
+}
+
+/**
+ * `WEBAUTHN_HMAC_SECRET_SALT` (`webauthn.h`).
+ */
+@Structure.FieldOrder(
+    "cbFirst",
+    "pbFirst",
+    "cbSecond",
+    "pbSecond",
+)
+internal open class WebAuthnHmacSecretSalt : Structure {
+    @JvmField var cbFirst: Int = 0
+    @JvmField var pbFirst: Pointer? = null
+    @JvmField var cbSecond: Int = 0
+    @JvmField var pbSecond: Pointer? = null
+
+    constructor() : super()
+
+    constructor(pointer: Pointer) : super(pointer) {
+        read()
+    }
+}
+
+/**
+ * `WEBAUTHN_CRED_WITH_HMAC_SECRET_SALT` (`webauthn.h`).
+ */
+@Structure.FieldOrder(
+    "cbCredID",
+    "pbCredID",
+    "pHmacSecretSalt",
+)
+internal open class WebAuthnCredWithHmacSecretSalt : Structure() {
+    @JvmField var cbCredID: Int = 0
+    @JvmField var pbCredID: Pointer? = null
+    @JvmField var pHmacSecretSalt: Pointer? = null
+}
+
+/**
+ * `WEBAUTHN_HMAC_SECRET_SALT_VALUES` (`webauthn.h`).
+ */
+@Structure.FieldOrder(
+    "pGlobalHmacSalt",
+    "cCredWithHmacSecretSaltList",
+    "pCredWithHmacSecretSaltList",
+)
+internal open class WebAuthnHmacSecretSaltValues : Structure() {
+    @JvmField var pGlobalHmacSalt: Pointer? = null
+    @JvmField var cCredWithHmacSecretSaltList: Int = 0
+    @JvmField var pCredWithHmacSecretSaltList: Pointer? = null
+}
+
+/**
  * `WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS` up through Version 4 (`webauthn.h`).
  */
 @Structure.FieldOrder(
@@ -335,6 +429,46 @@ internal open class WebAuthnAuthenticatorGetAssertionOptions : Structure() {
 }
 
 /**
+ * `WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS` up through Version 6 (`webauthn.h`).
+ */
+@Structure.FieldOrder(
+    "dwVersion",
+    "dwTimeoutMilliseconds",
+    "CredentialList",
+    "Extensions",
+    "dwAuthenticatorAttachment",
+    "dwUserVerificationRequirement",
+    "dwFlags",
+    "pwszU2fAppId",
+    "pbU2fAppId",
+    "pCancellationId",
+    "pAllowCredentialList",
+    "dwCredLargeBlobOperation",
+    "cbCredLargeBlob",
+    "pbCredLargeBlob",
+    "pHmacSecretSaltValues",
+    "bBrowserInPrivateMode",
+)
+internal open class WebAuthnAuthenticatorGetAssertionOptionsV6 : Structure() {
+    @JvmField var dwVersion: Int = WinWebAuthnConstants.GET_ASSERTION_OPTIONS_VERSION_6
+    @JvmField var dwTimeoutMilliseconds: Int = WinWebAuthnConstants.DEFAULT_TIMEOUT_MS
+    @JvmField var CredentialList: WebAuthnCredentials.ByValue = WebAuthnCredentials.ByValue()
+    @JvmField var Extensions: WebAuthnExtensions.ByValue = WebAuthnExtensions.ByValue()
+    @JvmField var dwAuthenticatorAttachment: Int = WinWebAuthnConstants.AUTHENTICATOR_ATTACHMENT_ANY
+    @JvmField var dwUserVerificationRequirement: Int = WinWebAuthnConstants.USER_VERIFICATION_ANY
+    @JvmField var dwFlags: Int = 0
+    @JvmField var pwszU2fAppId: WString? = null
+    @JvmField var pbU2fAppId: Pointer? = null
+    @JvmField var pCancellationId: Pointer? = null
+    @JvmField var pAllowCredentialList: Pointer? = null
+    @JvmField var dwCredLargeBlobOperation: Int = WinWebAuthnConstants.CRED_LARGE_BLOB_OPERATION_NONE
+    @JvmField var cbCredLargeBlob: Int = 0
+    @JvmField var pbCredLargeBlob: Pointer? = null
+    @JvmField var pHmacSecretSaltValues: Pointer? = null
+    @JvmField var bBrowserInPrivateMode: Int = 0
+}
+
+/**
  * Version 1 prefix of `WEBAUTHN_CREDENTIAL_ATTESTATION` (`webauthn.h`).
  *
  * Output structure allocated by `webauthn.dll` and freed via `WebAuthNFreeCredentialAttestation`.
@@ -376,6 +510,47 @@ internal open class WebAuthnCredentialAttestation : Structure {
 }
 
 /**
+ * Version 2 prefix of `WEBAUTHN_CREDENTIAL_ATTESTATION` (`webauthn.h`).
+ * Only read when `dwVersion >= 2`.
+ */
+@Structure.FieldOrder(
+    "dwVersion",
+    "pwszFormatType",
+    "cbAuthenticatorData",
+    "pbAuthenticatorData",
+    "cbAttestation",
+    "pbAttestation",
+    "dwAttestationDecodeType",
+    "pvAttestationDecode",
+    "cbAttestationObject",
+    "pbAttestationObject",
+    "cbCredentialId",
+    "pbCredentialId",
+    "Extensions",
+)
+internal open class WebAuthnCredentialAttestationV2 : Structure {
+    @JvmField var dwVersion: Int = 0
+    @JvmField var pwszFormatType: Pointer? = null
+    @JvmField var cbAuthenticatorData: Int = 0
+    @JvmField var pbAuthenticatorData: Pointer? = null
+    @JvmField var cbAttestation: Int = 0
+    @JvmField var pbAttestation: Pointer? = null
+    @JvmField var dwAttestationDecodeType: Int = 0
+    @JvmField var pvAttestationDecode: Pointer? = null
+    @JvmField var cbAttestationObject: Int = 0
+    @JvmField var pbAttestationObject: Pointer? = null
+    @JvmField var cbCredentialId: Int = 0
+    @JvmField var pbCredentialId: Pointer? = null
+    @JvmField var Extensions: WebAuthnExtensions.ByValue = WebAuthnExtensions.ByValue()
+
+    constructor() : super()
+
+    constructor(pointer: Pointer) : super(pointer) {
+        read()
+    }
+}
+
+/**
  * Version 1 prefix of `WEBAUTHN_ASSERTION` (`webauthn.h`).
  *
  * Output structure allocated by `webauthn.dll` and freed via `WebAuthNFreeAssertion`.
@@ -400,6 +575,47 @@ internal open class WebAuthnAssertion : Structure {
     @JvmField var Credential: WebAuthnCredential.ByValue = WebAuthnCredential.ByValue()
     @JvmField var cbUserId: Int = 0
     @JvmField var pbUserId: Pointer? = null
+
+    constructor() : super()
+
+    constructor(pointer: Pointer) : super(pointer) {
+        read()
+    }
+}
+
+/**
+ * Version 3 prefix of `WEBAUTHN_ASSERTION` (`webauthn.h`).
+ * Only read when `dwVersion >= 3`.
+ */
+@Structure.FieldOrder(
+    "dwVersion",
+    "cbAuthenticatorData",
+    "pbAuthenticatorData",
+    "cbSignature",
+    "pbSignature",
+    "Credential",
+    "cbUserId",
+    "pbUserId",
+    "Extensions",
+    "cbCredLargeBlob",
+    "pbCredLargeBlob",
+    "dwCredLargeBlobStatus",
+    "pHmacSecret",
+)
+internal open class WebAuthnAssertionV3 : Structure {
+    @JvmField var dwVersion: Int = 0
+    @JvmField var cbAuthenticatorData: Int = 0
+    @JvmField var pbAuthenticatorData: Pointer? = null
+    @JvmField var cbSignature: Int = 0
+    @JvmField var pbSignature: Pointer? = null
+    @JvmField var Credential: WebAuthnCredential.ByValue = WebAuthnCredential.ByValue()
+    @JvmField var cbUserId: Int = 0
+    @JvmField var pbUserId: Pointer? = null
+    @JvmField var Extensions: WebAuthnExtensions.ByValue = WebAuthnExtensions.ByValue()
+    @JvmField var cbCredLargeBlob: Int = 0
+    @JvmField var pbCredLargeBlob: Pointer? = null
+    @JvmField var dwCredLargeBlobStatus: Int = 0
+    @JvmField var pHmacSecret: Pointer? = null
 
     constructor() : super()
 
@@ -434,6 +650,14 @@ internal interface WebAuthnLibrary : StdCallLibrary {
         pwszRpId: WString,
         pWebAuthNClientData: WebAuthnClientData,
         pWebAuthNGetAssertionOptions: WebAuthnAuthenticatorGetAssertionOptions?,
+        ppWebAuthNAssertion: PointerByReference,
+    ): Int
+
+    fun WebAuthNAuthenticatorGetAssertion(
+        hWnd: WinDef.HWND?,
+        pwszRpId: WString,
+        pWebAuthNClientData: WebAuthnClientData,
+        pWebAuthNGetAssertionOptions: WebAuthnAuthenticatorGetAssertionOptionsV6?,
         ppWebAuthNAssertion: PointerByReference,
     ): Int
 

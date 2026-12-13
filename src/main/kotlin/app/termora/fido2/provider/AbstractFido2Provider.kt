@@ -5,6 +5,10 @@ import app.termora.fido2.Fido2CapabilityStatus
 import app.termora.fido2.Fido2Credential
 import app.termora.fido2.Fido2EnrollRequest
 import app.termora.fido2.Fido2Exception
+import app.termora.fido2.Fido2HmacCredential
+import app.termora.fido2.Fido2HmacEnrollRequest
+import app.termora.fido2.Fido2HmacSecretRequest
+import app.termora.fido2.Fido2HmacSecretResult
 import app.termora.fido2.Fido2Interaction
 import app.termora.fido2.Fido2Operation
 import app.termora.fido2.Fido2Provider
@@ -14,7 +18,8 @@ import app.termora.fido2.Fido2Source
 import app.termora.fido2.Fido2UnavailableReason
 import app.termora.fido2.Fido2WaitPrompt
 import org.slf4j.LoggerFactory
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.Arrays
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -197,6 +202,76 @@ internal abstract class AbstractFido2Provider(
         }
     }
 
+    final override fun enrollHmacSecret(
+        request: Fido2HmacEnrollRequest,
+        interaction: Fido2Interaction,
+    ): Fido2HmacCredential {
+        if (request.source != source) {
+            throw Fido2Exception.OperationFailed(
+                message = "HMAC-secret enroll request source ${request.source} does not match provider $source",
+            )
+        }
+        if (request.application.isBlank()) {
+            throw Fido2Exception.OperationFailed(
+                message = "FIDO2 application (RP ID) must not be blank",
+            )
+        }
+        val caps = requireOperationAvailable(Fido2Operation.HMAC_SECRET)
+        if (request.residentKey && !caps.supportsResidentOption) {
+            throw Fido2Exception.CapabilityUnavailable(
+                reason = Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
+                source = source,
+                operation = Fido2Operation.HMAC_SECRET,
+                message = "Resident (discoverable) credentials are not supported by $source",
+            )
+        }
+        if (request.requireUserVerification && !caps.supportsVerifyRequiredOption) {
+            throw Fido2Exception.CapabilityUnavailable(
+                reason = Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
+                source = source,
+                operation = Fido2Operation.HMAC_SECRET,
+                message = "User verification requirement is not supported by $source",
+            )
+        }
+        return runWithWaiting(Fido2Operation.HMAC_SECRET, interaction) { cancelContext ->
+            doEnrollHmacSecret(request, interaction, cancelContext)
+        }
+    }
+
+    final override fun evaluateHmacSecret(
+        request: Fido2HmacSecretRequest,
+        interaction: Fido2Interaction,
+    ): Fido2HmacSecretResult {
+        val credential = request.credential
+        if (credential.source != source) {
+            throw Fido2Exception.OperationFailed(
+                message = "HMAC-secret credential source ${credential.source} does not match provider $source",
+            )
+        }
+        if (credential.application.isBlank()) {
+            throw Fido2Exception.OperationFailed(
+                message = "FIDO2 credential application (RP ID) must not be blank",
+            )
+        }
+        if (credential.credentialId.isEmpty()) {
+            throw Fido2Exception.OperationFailed(
+                message = "FIDO2 credential ID must not be empty",
+            )
+        }
+        requireOperationAvailable(Fido2Operation.HMAC_SECRET)
+        val result = runWithWaiting(Fido2Operation.HMAC_SECRET, interaction) { cancelContext ->
+            doEvaluateHmacSecret(request, interaction, cancelContext)
+        }
+        val requireUv = credential.requireUserVerification || source == Fido2Source.WINDOWS_HELLO
+        if (requireUv && !result.userVerified) {
+            Arrays.fill(result.secret, 0.toByte())
+            throw Fido2Exception.OperationFailed(
+                message = "User verification was required for hmac-secret evaluation, but authenticator did not verify the user",
+            )
+        }
+        return result
+    }
+
     protected fun unavailableCapabilities(
         status: Fido2CapabilityStatus,
         apiDetail: String = status.detail,
@@ -234,6 +309,12 @@ internal abstract class AbstractFido2Provider(
                 Fido2Source.MAC_SECURE_ENCLAVE -> "Reading Secure Enclave resident keys..."
                 else -> "Reading resident keys from security key..."
             }
+
+            Fido2Operation.HMAC_SECRET -> when (source) {
+                Fido2Source.WINDOWS_HELLO -> "Waiting for Windows Hello verification..."
+                Fido2Source.MAC_SECURE_ENCLAVE -> "Waiting for Touch ID verification..."
+                Fido2Source.EXTERNAL_USB -> "Touch your security key to verify..."
+            }
         }
     }
 
@@ -258,6 +339,32 @@ internal abstract class AbstractFido2Provider(
         interaction: Fido2Interaction,
         cancelContext: CancelContext,
     ): List<Fido2Credential>
+
+    protected open fun doEnrollHmacSecret(
+        request: Fido2HmacEnrollRequest,
+        interaction: Fido2Interaction,
+        cancelContext: CancelContext,
+    ): Fido2HmacCredential {
+        throw Fido2Exception.CapabilityUnavailable(
+            reason = Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
+            source = source,
+            operation = Fido2Operation.HMAC_SECRET,
+            message = "FIDO2 hmac-secret enrollment is not supported by $source",
+        )
+    }
+
+    protected open fun doEvaluateHmacSecret(
+        request: Fido2HmacSecretRequest,
+        interaction: Fido2Interaction,
+        cancelContext: CancelContext,
+    ): Fido2HmacSecretResult {
+        throw Fido2Exception.CapabilityUnavailable(
+            reason = Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
+            source = source,
+            operation = Fido2Operation.HMAC_SECRET,
+            message = "FIDO2 hmac-secret evaluation is not supported by $source",
+        )
+    }
 
     private fun requireOperationAvailable(operation: Fido2Operation): Fido2ProviderCapabilities {
         val caps = capabilities(forceRefresh = false)
@@ -303,7 +410,14 @@ internal abstract class AbstractFido2Provider(
             if (cancelContext.isCancelled) {
                 throw Fido2Exception.Cancelled()
             }
-            block(cancelContext)
+            val result = block(cancelContext)
+            if (!cancelContext.completeIfNotCancelled()) {
+                if (result is Fido2HmacSecretResult) {
+                    Arrays.fill(result.secret, 0.toByte())
+                }
+                throw Fido2Exception.Cancelled()
+            }
+            result
         } finally {
             cancelContext.markCompleted()
             interaction.onWaitingDone()
@@ -316,29 +430,40 @@ internal abstract class AbstractFido2Provider(
      * `fido_dev_cancel`).
      */
     internal class CancelContext {
-        private val cancelled = AtomicBoolean(false)
-        private val completed = AtomicBoolean(false)
+        private val state = AtomicInteger(STATE_ACTIVE)
         private val nativeCancelAction = AtomicReference<(() -> Unit)?>(null)
 
         val isCancelled: Boolean
-            get() = cancelled.get()
+            get() = state.get() == STATE_CANCELLED
 
         fun registerCancelHandler(action: () -> Unit) {
             nativeCancelAction.set(action)
-            if (cancelled.get() && !completed.get()) {
+            if (state.get() == STATE_CANCELLED) {
                 nativeCancelAction.getAndSet(null)?.invoke()
             }
         }
 
         fun cancel() {
-            if (cancelled.compareAndSet(false, true) && !completed.get()) {
+            if (state.compareAndSet(STATE_ACTIVE, STATE_CANCELLED)) {
                 nativeCancelAction.getAndSet(null)?.invoke()
             }
         }
 
-        fun markCompleted() {
-            completed.set(true)
+        fun completeIfNotCancelled(): Boolean {
+            val won = state.compareAndSet(STATE_ACTIVE, STATE_COMPLETED)
             nativeCancelAction.set(null)
+            return won
+        }
+
+        fun markCompleted() {
+            state.compareAndSet(STATE_ACTIVE, STATE_COMPLETED)
+            nativeCancelAction.set(null)
+        }
+
+        private companion object {
+            const val STATE_ACTIVE = 0
+            const val STATE_CANCELLED = 1
+            const val STATE_COMPLETED = 2
         }
     }
 }

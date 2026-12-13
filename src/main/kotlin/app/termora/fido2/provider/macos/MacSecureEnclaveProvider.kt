@@ -5,6 +5,10 @@ import app.termora.fido2.Fido2CapabilityStatus
 import app.termora.fido2.Fido2Credential
 import app.termora.fido2.Fido2EnrollRequest
 import app.termora.fido2.Fido2Exception
+import app.termora.fido2.Fido2HmacCredential
+import app.termora.fido2.Fido2HmacEnrollRequest
+import app.termora.fido2.Fido2HmacSecretRequest
+import app.termora.fido2.Fido2HmacSecretResult
 import app.termora.fido2.Fido2Interaction
 import app.termora.fido2.Fido2Operation
 import app.termora.fido2.Fido2ProviderCapabilities
@@ -123,6 +127,32 @@ internal class MacSecureEnclaveProvider(
             source = source,
             operation = Fido2Operation.LIST_RESIDENT,
             message = "macOS Secure Enclave resident key listing is not yet implemented",
+        )
+    }
+
+    override fun doEnrollHmacSecret(
+        request: Fido2HmacEnrollRequest,
+        interaction: Fido2Interaction,
+        cancelContext: CancelContext,
+    ): Fido2HmacCredential {
+        throw Fido2Exception.CapabilityUnavailable(
+            reason = Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
+            source = source,
+            operation = Fido2Operation.HMAC_SECRET,
+            message = "macOS Secure Enclave OpenSSH sk-api does not support CTAP2 hmac-secret",
+        )
+    }
+
+    override fun doEvaluateHmacSecret(
+        request: Fido2HmacSecretRequest,
+        interaction: Fido2Interaction,
+        cancelContext: CancelContext,
+    ): Fido2HmacSecretResult {
+        throw Fido2Exception.CapabilityUnavailable(
+            reason = Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
+            source = source,
+            operation = Fido2Operation.HMAC_SECRET,
+            message = "macOS Secure Enclave OpenSSH sk-api does not support CTAP2 hmac-secret",
         )
     }
 }

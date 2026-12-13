@@ -9,7 +9,7 @@
 
 | 文档 | 内容说明 |
 | --- | --- |
-| [主密码与 SSH-Agent 解锁](features/master-password.md) | 本地数据库 `aes-secret` 保护、主密码与 `ssh-agent` 签名派生解锁及线程安全时序 |
+| [主密码与多槽位解锁](features/master-password.md) | 本地数据库 `DbSecret` 保护、多槽位密钥包装（主密码 / FIDO2 `hmac-secret` / `ssh-agent`）、槽位并发更新、解锁后备份、旧库迁移与启动无死锁时序 |
 | [RDP 主机设置与客户端](features/rdp.md) | Windows `mstscax`/`mstsc.exe` 与 macOS 内置 FreeRDP 客户端、显示设置、连接浮窗、全屏、代理及跳板机 |
 | [SSH 算法策略与连接诊断](features/ssh-algorithms.md) | 「设置 → SSH」全局默认与 SSH Agent 跨平台回退、三段算法优先级策略、弱算法认证前警告、连接阶段事件与 Debug 握手诊断 |
 | [FIDO2 硬件安全密钥与 SSH-SK 认证](features/fido2.md) | `sk-ssh-ed25519@openssh.com` / `sk-ecdsa-sha2-nistp256@openssh.com` 客户端认证、Windows `webauthn.dll` 零管理员权限接入、SSH Agent `sk-*` 修复与「设置 → SSH」自检面板 |

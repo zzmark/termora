@@ -4,6 +4,7 @@ import app.termora.fido2.provider.AbstractFido2Provider
 import java.awt.Window
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -56,6 +57,7 @@ class AbstractFido2ProviderTest {
                         Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
                         "no resident list",
                     ),
+                    Fido2Operation.HMAC_SECRET to ok,
                 ),
                 supportsResidentOption = false,
                 supportsVerifyRequiredOption = true,
@@ -75,6 +77,9 @@ class AbstractFido2ProviderTest {
         },
         var signBlock: (Fido2SignRequest, CancelContext) -> Fido2Assertion = { _, _ ->
             Fido2Assertion(ByteArray(64) { 0x09 }, Fido2Flags.USER_PRESENCE, 1L)
+        },
+        var evaluateHmacBlock: (Fido2HmacSecretRequest, CancelContext) -> Fido2HmacSecretResult = { _, _ ->
+            Fido2HmacSecretResult(ByteArray(32) { 0x22 }, userVerified = true)
         },
     ) : AbstractFido2Provider(source, usesSystemDialog) {
 
@@ -108,6 +113,12 @@ class AbstractFido2ProviderTest {
             interaction: Fido2Interaction,
             cancelContext: CancelContext,
         ): List<Fido2Credential> = emptyList()
+
+        override fun doEvaluateHmacSecret(
+            request: Fido2HmacSecretRequest,
+            interaction: Fido2Interaction,
+            cancelContext: CancelContext,
+        ): Fido2HmacSecretResult = evaluateHmacBlock(request, cancelContext)
     }
 
     @Test
@@ -217,7 +228,7 @@ class AbstractFido2ProviderTest {
     }
 
     @Test
-    fun `cancellation during waiting invokes native cancel once and suppresses post-completion cancel`() {
+    fun `cancellation during waiting invokes native cancel once and aborts with Cancelled even if block returns`() {
         val cancelInvocations = AtomicInteger(0)
         val interaction = RecordingInteraction()
 
@@ -239,13 +250,75 @@ class AbstractFido2ProviderTest {
             },
         )
 
-        provider.enroll(Fido2EnrollRequest(Fido2Source.EXTERNAL_USB, Fido2Algorithm.ED25519), interaction)
+        assertFailsWith<Fido2Exception.Cancelled> {
+            provider.enroll(Fido2EnrollRequest(Fido2Source.EXTERNAL_USB, Fido2Algorithm.ED25519), interaction)
+        }
         assertEquals(1, cancelInvocations.get())
         assertEquals(1, interaction.waitingDoneCount.get())
 
         // Cancel callback after completion must NOT trigger handler again
         interaction.lastCancelCallback?.invoke()
         assertEquals(1, cancelInvocations.get())
+    }
+
+    @Test
+    fun `post-completion cancel callback does not trigger native cancel after normal completion`() {
+        val cancelInvocations = AtomicInteger(0)
+        val interaction = RecordingInteraction()
+
+        val provider = TestProvider(
+            enrollBlock = { req, cancelCtx ->
+                cancelCtx.registerCancelHandler { cancelInvocations.incrementAndGet() }
+                Fido2Credential(
+                    algorithm = req.algorithm,
+                    application = req.application,
+                    flags = Fido2Flags.USER_PRESENCE,
+                    keyHandle = byteArrayOf(1),
+                    publicKeyRaw = ByteArray(32),
+                    source = req.source,
+                )
+            },
+        )
+
+        provider.enroll(Fido2EnrollRequest(Fido2Source.EXTERNAL_USB, Fido2Algorithm.ED25519), interaction)
+        assertEquals(0, cancelInvocations.get())
+        interaction.lastCancelCallback?.invoke()
+        assertEquals(0, cancelInvocations.get())
+    }
+
+    @Test
+    fun `evaluateHmacSecret enforces UV and zeroizes secret on UV failure or post-block cancellation`() {
+        val interaction = RecordingInteraction()
+        val unverifiedSecret = ByteArray(32) { 0x6B }
+        val provider = TestProvider(
+            evaluateHmacBlock = { _, _ ->
+                Fido2HmacSecretResult(unverifiedSecret, userVerified = false)
+            },
+        )
+        val cred = Fido2HmacCredential(
+            source = Fido2Source.EXTERNAL_USB,
+            application = "termora:master-password",
+            credentialId = byteArrayOf(1, 2, 3),
+            requireUserVerification = true,
+        )
+
+        assertFailsWith<Fido2Exception.OperationFailed> {
+            provider.evaluateHmacSecret(Fido2HmacSecretRequest(cred, ByteArray(32)), interaction)
+        }
+        assertContentEquals(ByteArray(32), unverifiedSecret)
+
+        val cancelledSecret = ByteArray(32) { 0x4C }
+        val cancellingProvider = TestProvider(
+            evaluateHmacBlock = { _, cancelCtx ->
+                cancelCtx.registerCancelHandler { }
+                interaction.lastCancelCallback?.invoke()
+                Fido2HmacSecretResult(cancelledSecret, userVerified = true)
+            },
+        )
+        assertFailsWith<Fido2Exception.Cancelled> {
+            cancellingProvider.evaluateHmacSecret(Fido2HmacSecretRequest(cred, ByteArray(32)), interaction)
+        }
+        assertContentEquals(ByteArray(32), cancelledSecret)
     }
 
     @Test

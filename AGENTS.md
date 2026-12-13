@@ -41,7 +41,7 @@
 
 ## 关键工程约束
 
-- **启动与数据库无死锁**：`DatabaseManager.init` 在 `ApplicationScope.getOrCreate` 锁内执行；`DatabaseSecret.getInstance(database)` 不可包在外层 `transaction {}` 中，启动解锁路径必须直接传入 `database` 操作 `UnsafeSettingRepository`，禁止调用 `DatabaseManager.getInstance()`。
+- **启动与数据库无死锁**：`DatabaseManager.init` 在 `ApplicationScope.getOrCreate` 锁内执行；`DatabaseSecret.getInstance(database)` 不可包在外层 `transaction {}` 中，启动解锁路径必须通过 `MasterPasswordService.forDatabase(database)` 在主线程加载/迁移 `MasterPasswordVault` 后再把 `service` 与内存态 `vault` 传入 `MasterPasswordUnlockDialog`，禁止在解锁弹窗与后台解锁线程调用 `DatabaseManager.getInstance()`；`Fido2Service.getInstance()` 使用自身懒加载单例，禁止经 `ApplicationScope.getOrCreate` 初始化以免在启动解锁阶段死锁。
 - **macOS 渲染与窗口释放**：开发运行与打包参数保持 `-Dsun.java2d.metal=false`（规避 JBR-9171 窗口假死），不要切回 `true`；启动期临时弹窗（如 `MasterPasswordUnlockDialog`）关闭后必须在 `finally` 调用 `dispose()` 释放原生 peer。
 - **跨平台同步与配置保护**：
   - 本机代理端点（Windows 命名管道/Pageant、macOS `SSH_AUTH_SOCK`）不得持久化或同步覆盖（见 `SshAgentConfiguration`）。

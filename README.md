@@ -14,7 +14,7 @@
 
 ### 新功能
 
-- **支持主密码**：支持主密码和本地 `ssh-agent` 免密签名解锁，[详见文档](docs/features/master-password.md)。
+- **支持主密码**：支持多槽位解锁，可同时绑定主密码、FIDO2 `hmac-secret` 硬件安全密钥 / Windows Hello 及本地 `ssh-agent`，[详见文档](docs/features/master-password.md)。
 - **分栏工作区**：支持临时分栏容器（多布局分屏、窗格最大化/切换、容器内广播输入及跨容器/跨窗口拖拽）。
 - **Windows 内嵌 RDP 客户端**：集成原生 MSTSC ActiveX 宿主，支持显示设置、连接信息浮窗与独立全屏窗口，[详见文档](docs/features/rdp.md)。
 - **macOS 内置 FreeRDP 客户端**：随包集成 FreeRDP SDL3 客户端，独立窗口打开远程桌面，无需另装 Windows App，[详见文档](docs/features/rdp.md)。

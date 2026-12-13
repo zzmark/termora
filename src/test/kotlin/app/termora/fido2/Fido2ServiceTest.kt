@@ -1,5 +1,6 @@
 package app.termora.fido2
 
+import app.termora.ApplicationScope
 import app.termora.fido2.provider.libfido2.LibFido2Bindings
 import app.termora.fido2.provider.linux.LinuxLibFido2Provider
 import app.termora.fido2.provider.macos.MacLibFido2Provider
@@ -8,7 +9,11 @@ import app.termora.fido2.provider.macos.MacSshKeychainBindings
 import app.termora.fido2.ui.SwingFido2Interaction
 import java.awt.Window
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -64,6 +69,43 @@ class Fido2ServiceTest {
 
         override fun listResident(application: String, interaction: Fido2Interaction): List<Fido2Credential> {
             return emptyList()
+        }
+
+        override fun enrollHmacSecret(
+            request: Fido2HmacEnrollRequest,
+            interaction: Fido2Interaction,
+        ): Fido2HmacCredential {
+            interaction.onWaiting(
+                Fido2WaitPrompt(source, Fido2Operation.HMAC_SECRET, "hmac enroll", usesSystemDialog),
+            ) {}
+            try {
+                return Fido2HmacCredential(
+                    source = source,
+                    application = request.application,
+                    credentialId = byteArrayOf(0x0A, 0x0B),
+                    requireUserVerification = request.requireUserVerification,
+                    label = request.userName,
+                )
+            } finally {
+                interaction.onWaitingDone()
+            }
+        }
+
+        override fun evaluateHmacSecret(
+            request: Fido2HmacSecretRequest,
+            interaction: Fido2Interaction,
+        ): Fido2HmacSecretResult {
+            interaction.onWaiting(
+                Fido2WaitPrompt(source, Fido2Operation.HMAC_SECRET, "hmac eval", usesSystemDialog),
+            ) {}
+            try {
+                return Fido2HmacSecretResult(
+                    secret = ByteArray(32) { idx -> (request.salt[idx].toInt() xor 0x55).toByte() },
+                    userVerified = request.credential.requireUserVerification,
+                )
+            } finally {
+                interaction.onWaitingDone()
+            }
         }
     }
 
@@ -159,6 +201,57 @@ class Fido2ServiceTest {
 
         assertEquals(listOf("enroll status", "sign status"), statuses)
         assertEquals(10L, assertion.counter)
+    }
+
+    @Test
+    fun `hmac-secret enroll and evaluate round-trip and enforce cross-platform guard`() {
+        val usbProvider = StubProvider(Fido2Source.EXTERNAL_USB, usesSystemDialog = true)
+        val service = Fido2Service(
+            providers = listOf(usbProvider),
+            platformOs = Fido2Service.PlatformOs.LINUX,
+        )
+
+        val cred = service.enrollHmacSecret(Fido2HmacEnrollRequest(Fido2Source.EXTERNAL_USB))
+        val salt = ByteArray(32) { it.toByte() }
+        val r1 = service.evaluateHmacSecret(Fido2HmacSecretRequest(cred, salt))
+        val r2 = service.evaluateHmacSecret(Fido2HmacSecretRequest(cred, salt))
+        assertContentEquals(r1.secret, r2.secret)
+
+        val helloCred = Fido2HmacCredential(
+            source = Fido2Source.WINDOWS_HELLO,
+            application = "termora:master-password",
+            credentialId = byteArrayOf(1, 2, 3),
+            requireUserVerification = true,
+        )
+        assertFailsWith<Fido2Exception.CapabilityUnavailable> {
+            service.evaluateHmacSecret(Fido2HmacSecretRequest(helloCred, salt))
+        }
+    }
+
+    @Test
+    fun `getInstance does not block while ApplicationScope monitor is held`() {
+        val scope = ApplicationScope.forApplicationScope()
+        val lockAcquired = CountDownLatch(1)
+        val releaseLock = CountDownLatch(1)
+        val holder = Thread {
+            synchronized(scope) {
+                lockAcquired.countDown()
+                releaseLock.await(5, TimeUnit.SECONDS)
+            }
+        }
+        holder.start()
+        assertTrue(lockAcquired.await(2, TimeUnit.SECONDS))
+
+        val instanceRef = AtomicReference<Fido2Service?>()
+        val getter = Thread {
+            instanceRef.set(Fido2Service.getInstance())
+        }
+        getter.start()
+        getter.join(2000)
+        releaseLock.countDown()
+        holder.join(2000)
+
+        assertTrue(!getter.isAlive && instanceRef.get() != null)
     }
 
     @Test
@@ -296,6 +389,7 @@ class Fido2ServiceTest {
                     Fido2Operation.ENROLL to ok,
                     Fido2Operation.SIGN to ok,
                     Fido2Operation.LIST_RESIDENT to ok,
+                    Fido2Operation.HMAC_SECRET to ok,
                 ),
                 supportsResidentOption = true,
                 supportsVerifyRequiredOption = true,

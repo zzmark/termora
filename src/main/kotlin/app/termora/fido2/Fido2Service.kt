@@ -1,6 +1,5 @@
 package app.termora.fido2
 
-import app.termora.ApplicationScope
 import app.termora.fido2.provider.linux.LinuxLibFido2Provider
 import app.termora.fido2.provider.macos.MacLibFido2Provider
 import app.termora.fido2.provider.macos.MacSecureEnclaveProvider
@@ -41,11 +40,16 @@ class Fido2Service internal constructor(
         providers.associateBy { it.source }
 
     companion object {
-        fun getInstance(): Fido2Service {
-            return ApplicationScope.forApplicationScope().getOrCreate(Fido2Service::class) {
-                Fido2Service(createDefaultProviders())
-            }
+        private val defaultInstance: Fido2Service by lazy {
+            Fido2Service(createDefaultProviders())
         }
+
+        /**
+         * Returns the process-wide [Fido2Service] without acquiring [app.termora.ApplicationScope]'s
+         * monitor, so startup unlock dialogs running while `DatabaseManager.init` holds that lock
+         * cannot deadlock.
+         */
+        fun getInstance(): Fido2Service = defaultInstance
 
         internal fun createDefaultProviders(platformOs: PlatformOs = PlatformOs.current()): List<Fido2Provider> {
             return when (platformOs) {
@@ -167,6 +171,63 @@ class Fido2Service internal constructor(
         guardPlatformBoundSource(source, Fido2Operation.LIST_RESIDENT)
         val provider = requireProvider(source, Fido2Operation.LIST_RESIDENT)
         return provider.listResident(application, interaction)
+    }
+
+    /**
+     * Creates (enrolls) a new FIDO2 credential with `hmac-secret` capability.
+     */
+    fun enrollHmacSecret(
+        request: Fido2HmacEnrollRequest,
+        owner: Window? = null,
+        onStatus: ((String) -> Unit)? = null,
+        onCancelReady: ((() -> Unit) -> Unit)? = null,
+    ): Fido2HmacCredential {
+        return enrollHmacSecret(
+            request = request,
+            interaction = SwingFido2Interaction(
+                owner = owner,
+                onStatus = onStatus,
+                onCancelReady = onCancelReady,
+            ),
+        )
+    }
+
+    /**
+     * Evaluates deterministic 32-byte `hmac-secret` output for [Fido2HmacSecretRequest.salt].
+     */
+    fun evaluateHmacSecret(
+        request: Fido2HmacSecretRequest,
+        owner: Window? = null,
+        onStatus: ((String) -> Unit)? = null,
+        onCancelReady: ((() -> Unit) -> Unit)? = null,
+    ): Fido2HmacSecretResult {
+        return evaluateHmacSecret(
+            request = request,
+            interaction = SwingFido2Interaction(
+                owner = owner,
+                onStatus = onStatus,
+                onCancelReady = onCancelReady,
+            ),
+        )
+    }
+
+    internal fun enrollHmacSecret(
+        request: Fido2HmacEnrollRequest,
+        interaction: Fido2Interaction,
+    ): Fido2HmacCredential {
+        guardPlatformBoundSource(request.source, Fido2Operation.HMAC_SECRET)
+        val provider = requireProvider(request.source, Fido2Operation.HMAC_SECRET)
+        return provider.enrollHmacSecret(request, interaction)
+    }
+
+    internal fun evaluateHmacSecret(
+        request: Fido2HmacSecretRequest,
+        interaction: Fido2Interaction,
+    ): Fido2HmacSecretResult {
+        val source = request.credential.source
+        guardPlatformBoundSource(source, Fido2Operation.HMAC_SECRET)
+        val provider = requireProvider(source, Fido2Operation.HMAC_SECRET)
+        return provider.evaluateHmacSecret(request, interaction)
     }
 
     private fun guardPlatformBoundSource(source: Fido2Source, operation: Fido2Operation) {

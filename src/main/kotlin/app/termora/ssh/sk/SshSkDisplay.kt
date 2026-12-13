@@ -38,6 +38,7 @@ internal object SshSkDisplay {
             Fido2Operation.ENROLL -> I18n.getString("termora.fido2.operation.enroll")
             Fido2Operation.SIGN -> I18n.getString("termora.fido2.operation.sign")
             Fido2Operation.LIST_RESIDENT -> I18n.getString("termora.fido2.operation.list-resident")
+            Fido2Operation.HMAC_SECRET -> I18n.getString("termora.fido2.operation.hmac-secret")
         }
     }
 

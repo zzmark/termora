@@ -5,6 +5,10 @@ import app.termora.fido2.Fido2CapabilityStatus
 import app.termora.fido2.Fido2Credential
 import app.termora.fido2.Fido2EnrollRequest
 import app.termora.fido2.Fido2Exception
+import app.termora.fido2.Fido2HmacCredential
+import app.termora.fido2.Fido2HmacEnrollRequest
+import app.termora.fido2.Fido2HmacSecretRequest
+import app.termora.fido2.Fido2HmacSecretResult
 import app.termora.fido2.Fido2Interaction
 import app.termora.fido2.Fido2Operation
 import app.termora.fido2.Fido2PermissionGuide
@@ -103,6 +107,24 @@ internal abstract class AbstractLibFido2Provider : AbstractFido2Provider(
     ): List<Fido2Credential> {
         // TODO(macos, linux): Implement resident key listing via `fido_credman_get_dev_rp` / `fido_credman_get_dev_rk`.
         throw notImplemented(Fido2Operation.LIST_RESIDENT)
+    }
+
+    override fun doEnrollHmacSecret(
+        request: Fido2HmacEnrollRequest,
+        interaction: Fido2Interaction,
+        cancelContext: CancelContext,
+    ): Fido2HmacCredential {
+        // TODO(macos, linux): Implement hmac-secret enrollment via `fido_cred_set_extensions(cred, FIDO_EXT_HMAC_SECRET)`.
+        throw notImplemented(Fido2Operation.HMAC_SECRET)
+    }
+
+    override fun doEvaluateHmacSecret(
+        request: Fido2HmacSecretRequest,
+        interaction: Fido2Interaction,
+        cancelContext: CancelContext,
+    ): Fido2HmacSecretResult {
+        // TODO(macos, linux): Implement hmac-secret evaluation via `fido_assert_set_extensions` / `fido_assert_set_hmac_salt`.
+        throw notImplemented(Fido2Operation.HMAC_SECRET)
     }
 
     private fun notImplemented(operation: Fido2Operation): Fido2Exception.CapabilityUnavailable {

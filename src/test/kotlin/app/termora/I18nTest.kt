@@ -135,6 +135,7 @@ class I18nTest {
             "termora.fido2.operation.enroll",
             "termora.fido2.operation.sign",
             "termora.fido2.operation.list-resident",
+            "termora.fido2.operation.hmac-secret",
             "termora.keymgr.fido2.source",
             "termora.keymgr.fido2.application",
             "termora.keymgr.fido2.verify-required",
@@ -153,6 +154,54 @@ class I18nTest {
         assertKeysPresentInBundles(allBundles, keys)
         val zhCn = ResourceBundle.getBundle("i18n/messages", LocaleUtils.toLocale("zh_CN"))
         assertEquals("正在等待安全密钥验证…", zhCn.getString("termora.ssh.connection.sk-signing"))
+    }
+
+    /**
+     * 校验多槽位主密码与 FIDO2 `hmac-secret` 全部新增词条在全部 6 套语言包中完整存在。
+     */
+    @Test
+    @DisplayName("国际化-多槽位主密码全部词条在全部语言包中完整存在")
+    fun testMasterPasswordMultiSlotI18nKeysExistAcrossAllBundles() {
+        val keys = listOf(
+            "termora.masterpassword.change",
+            "termora.masterpassword.new-password",
+            "termora.masterpassword.confirm-password",
+            "termora.masterpassword.password-mismatch",
+            "termora.masterpassword.change-success",
+            "termora.masterpassword.test-success-generic",
+            "termora.masterpassword.slots.title",
+            "termora.masterpassword.slot.add-fido2",
+            "termora.masterpassword.slot.add-ssh",
+            "termora.masterpassword.slot.set-default",
+            "termora.masterpassword.slot.clear-default",
+            "termora.masterpassword.slot.remove",
+            "termora.masterpassword.slot.remove-confirm",
+            "termora.masterpassword.slot.as-default",
+            "termora.masterpassword.slot.default-badge",
+            "termora.masterpassword.slot.col.name",
+            "termora.masterpassword.slot.col.type",
+            "termora.masterpassword.slot.col.detail",
+            "termora.masterpassword.slot.col.default",
+            "termora.masterpassword.slot.type.fido2",
+            "termora.masterpassword.slot.type.ssh",
+            "termora.masterpassword.slot.type.unknown",
+            "termora.masterpassword.slot.unknown-type",
+            "termora.masterpassword.slot.unavailable.platform",
+            "termora.masterpassword.slot.other-device",
+            "termora.masterpassword.fido2.require-uv",
+            "termora.masterpassword.fido2.unsupported",
+            "termora.masterpassword.fido2.step1",
+            "termora.masterpassword.fido2.step2",
+            "termora.masterpassword.fido2.add-success",
+            "termora.masterpassword.unlock.use-password",
+            "termora.masterpassword.unlock.use-key",
+            "termora.masterpassword.unlock.slot-label",
+            "termora.masterpassword.unlock.slot-progress",
+            "termora.masterpassword.unlock.slot-failed",
+            "termora.masterpassword.unlock.cancelled",
+            "termora.masterpassword.ssh.non-deterministic",
+        )
+        assertKeysPresentInBundles(allBundles, keys)
     }
 
     /**

@@ -1,49 +1,58 @@
 package app.termora.masterpassword
 
 import app.termora.I18n
+import app.termora.ssh.sk.SshSkDisplay
 import java.awt.BorderLayout
 import java.awt.CardLayout
+import java.awt.Component
+import java.awt.Dialog
+import java.awt.Dimension
 import java.awt.Window
+import java.util.Arrays
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.*
 import kotlin.system.exitProcess
 
 /**
- * 启动解锁 UI。两阶段、事件驱动：
+ * 启动解锁 UI（多槽位事件驱动）：
  *
- * 1. **ssh-key 阶段**（如已启用）：后台线程调用
- *    [MasterPasswordService.loadSshEncryptedSecret]，center 区显示
- *    “正在通过 SSH Agent 解锁…”进度卡片 + 取消按钮。成功→置 [result] 并关闭对话框；
- *    失败/agent 不可用→切换到密码输入卡片。
- * 2. **main-password 阶段**：密码框 + 错误标签，EDT 按钮回调驱动校验，
- *    校验通过置 [result] 并关闭；连续 [MAX_ATTEMPTS] 次错误或用户取消→`exitProcess`。
- *
- * [unlock] 通过模态 `setVisible(true)` 阻塞调用线程（通常是启动 EDT 之外的引导线程），
- * 全部 UI 状态切换均由 EDT 回调或 `SwingUtilities.invokeLater` 完成；无 sleep 轮询。
- *
- * 返回解锁出的 [DbSecret]，或 null（用户放弃 → 调用方应退出）。
- *
- * i18n key（`termora.masterpassword.unlock.ssh-progress` 等）由 Task 10 补齐；
- * 缺失时 [I18n.getString] 返回 key 本身，不会崩溃。
+ * - 构造阶段只接收已预加载/迁移完成的内存态 [MasterPasswordVault]，绝不在 EDT 内触碰数据库。
+ * - 若配置了 `defaultUnlockSlotId` 且当前环境允许自动尝试，则先进入进度卡片在后台触发该槽位解锁；
+ *   用户可随时点击「使用主密码」取消当前硬件验证并切换至主卡片。
+ * - 主卡片支持手动选择任一可用非口令槽位重试解锁，或随时输入主密码解锁（连续 [MAX_ATTEMPTS] 次密码错误或用户退出则终止进程）。
  */
-class MasterPasswordUnlockDialog(owner: Window?, private val database: org.jetbrains.exposed.v1.jdbc.Database) :
-    JDialog(owner, java.awt.Dialog.ModalityType.APPLICATION_MODAL) {
+class MasterPasswordUnlockDialog(
+    owner: Window?,
+    private val service: MasterPasswordService,
+    private val vault: MasterPasswordVault,
+) : JDialog(owner, Dialog.ModalityType.APPLICATION_MODAL) {
 
-    private val passwordField = JPasswordField(24)
-    private val errorLabel = JLabel(" ")
+    private val nonPasswordSlots: List<KeySlotRecord> =
+        vault.slots.filter { it.type != KeySlotTypes.PASSWORD }
+
+    private val slotAvailabilities: Map<String, SlotAvailability> =
+        nonPasswordSlots.associate { it.id to service.availabilityFor(it) }
 
     private val cardLayout = CardLayout()
     private val cards = JPanel(cardLayout)
 
-    /** ssh-key 进度卡片。 */
-    private val sshProgress: JPanel
+    private val progressLabel = JLabel(" ")
+    private val usePasswordButton = JButton(I18n.getString("termora.masterpassword.unlock.use-password"))
 
-    /** 密码输入卡片（含 prompt / 密码框 / 错误标签）。 */
-    private val passwordPanel: JPanel
+    private val slotComboBox = JComboBox<KeySlotRecord>()
+    private val unlockWithSlotButton = JButton(I18n.getString("termora.masterpassword.unlock.use-key"))
+    private val passwordField = JPasswordField(24)
+    private val errorLabel = JLabel(" ")
+    private val okButton = JButton(I18n.getString("termora.masterpassword.unlock.ok"))
+
+    private val attemptSeq = AtomicLong(0L)
+    private val activeCancelAction = AtomicReference<(() -> Unit)?>(null)
 
     @Volatile
     private var result: DbSecret? = null
 
-    /** 已尝试次数（密码阶段）。达到 [MAX_ATTEMPTS] 即退出进程。 */
+    /** 已尝试次数（仅统计口令阶段；硬件取消或失败不计入）。达到 [MAX_ATTEMPTS] 即退出进程。 */
     private var attempts = 0
 
     init {
@@ -51,104 +60,250 @@ class MasterPasswordUnlockDialog(owner: Window?, private val database: org.jetbr
         isResizable = false
         defaultCloseOperation = DO_NOTHING_ON_CLOSE
 
-        // ---- ssh-key 进度卡片 ----
-        sshProgress = JPanel(BorderLayout(8, 8))
-        sshProgress.border = BorderFactory.createEmptyBorder(24, 24, 24, 24)
-        val progressLabel = JLabel(I18n.getString("termora.masterpassword.unlock.ssh-progress"))
-        val progressBar = JProgressBar()
-        progressBar.isIndeterminate = true
-        val progressBox = JPanel(BorderLayout(8, 8))
-        progressBox.add(progressLabel, BorderLayout.NORTH)
-        progressBox.add(progressBar, BorderLayout.CENTER)
-        sshProgress.add(progressBox, BorderLayout.CENTER)
-        val sshCancel = JButton(I18n.getString("termora.masterpassword.unlock.cancel"))
-        val sshCancelRow = JPanel()
-        sshCancelRow.add(sshCancel)
-        sshProgress.add(sshCancelRow, BorderLayout.SOUTH)
-        sshCancel.addActionListener { exitProcess(1) }
-
-        // ---- 密码输入卡片 ----
-        passwordPanel = JPanel(BorderLayout(8, 8))
-        passwordPanel.border = BorderFactory.createEmptyBorder(16, 16, 16, 16)
-        passwordPanel.add(JLabel(I18n.getString("termora.masterpassword.unlock.prompt")), BorderLayout.NORTH)
-        passwordPanel.add(passwordField, BorderLayout.CENTER)
-        passwordPanel.add(errorLabel, BorderLayout.SOUTH)
-
-        cards.add(sshProgress, CARD_SSH)
-        cards.add(passwordPanel, CARD_PASSWORD)
-
-        val south = JPanel()
-        val ok = JButton(I18n.getString("termora.masterpassword.unlock.ok"))
-        val cancel = JButton(I18n.getString("termora.masterpassword.unlock.cancel"))
-        south.add(ok)
-        south.add(cancel)
-
-        ok.addActionListener { tryUnlock() }
-        cancel.addActionListener { exitProcess(1) }
-        passwordField.addActionListener { tryUnlock() }
+        cards.add(buildProgressCard(), CARD_PROGRESS)
+        cards.add(buildMainCard(), CARD_MAIN)
 
         add(cards, BorderLayout.CENTER)
-        add(south, BorderLayout.SOUTH)
         pack()
+        size = Dimension(maxOf(400, size.width), size.height)
         setLocationRelativeTo(owner)
     }
 
-    /**
-     * 由解锁流程驱动。先在后台线程尝试 ssh-key 解锁；成功则返回，失败则切到
-     * 密码输入卡片，模态阻塞，等待 EDT 按钮回调写入 [result]。
-     *
-     * 后台线程只通过 [SwingUtilities.invokeLater] 触碰 UI；模态 `setVisible(true)`
-     * 阻塞调用线程，结果由按钮回调（密码正确）或 ssh 成功回调写入并 `isVisible=false`。
-     *
-     * 返回 null 表示用户放弃，调用方应 `exitProcess`。
-     */
-    fun unlock(sshEnabled: Boolean): DbSecret? {
-        // sshEnabled 由调用方（主线程）预读传入；本方法运行在 EDT，不做任何 DB 读
-        // （EDT 上访问数据库会 hang —— 见调用方 DatabaseSecret.loadOrUnlockSecret 注释）。
-        if (sshEnabled) {
-            // 先显示进度卡片，再起后台线程。
-            cardLayout.show(cards, CARD_SSH)
+    private fun buildProgressCard(): JPanel {
+        val panel = JPanel(BorderLayout(10, 12))
+        panel.border = BorderFactory.createEmptyBorder(20, 20, 16, 20)
 
-            // ssh-key 阶段：后台线程跑 loadSshEncryptedSecret()，
-            // 成功→置 result 并关闭；失败→切到密码输入卡片。
-            Thread({
-                val sshSecret = MasterPasswordService.loadSshEncryptedSecret(database)
-                SwingUtilities.invokeLater {
-                    if (sshSecret != null) {
-                        result = sshSecret
-                        isVisible = false
-                    } else {
-                        switchToPasswordPanel()
-                    }
+        val progressBar = JProgressBar().apply { isIndeterminate = true }
+        val centerBox = JPanel(BorderLayout(8, 8))
+        centerBox.add(progressLabel, BorderLayout.NORTH)
+        centerBox.add(progressBar, BorderLayout.CENTER)
+        panel.add(centerBox, BorderLayout.CENTER)
+
+        val cancelExitButton = JButton(I18n.getString("termora.masterpassword.unlock.cancel"))
+        usePasswordButton.addActionListener { abortSlotAttemptAndSwitchToMain() }
+        cancelExitButton.addActionListener { exitWithCleanup() }
+
+        val south = JPanel()
+        south.add(usePasswordButton)
+        south.add(cancelExitButton)
+        panel.add(south, BorderLayout.SOUTH)
+        return panel
+    }
+
+    private fun buildMainCard(): JPanel {
+        val mainPanel = JPanel(BorderLayout(8, 8))
+        mainPanel.border = BorderFactory.createEmptyBorder(16, 16, 12, 16)
+
+        val contentBox = JPanel()
+        contentBox.layout = BoxLayout(contentBox, BoxLayout.Y_AXIS)
+
+        if (nonPasswordSlots.isNotEmpty()) {
+            val slotPanel = JPanel(BorderLayout(8, 6)).apply {
+                alignmentX = Component.LEFT_ALIGNMENT
+            }
+            slotPanel.add(
+                JLabel(I18n.getString("termora.masterpassword.unlock.slot-label")),
+                BorderLayout.NORTH,
+            )
+
+            nonPasswordSlots.forEach { slotComboBox.addItem(it) }
+            slotComboBox.renderer = object : DefaultListCellRenderer() {
+                override fun getListCellRendererComponent(
+                    list: JList<*>?,
+                    value: Any?,
+                    index: Int,
+                    isSelected: Boolean,
+                    cellHasFocus: Boolean,
+                ): Component {
+                    val text = if (value is KeySlotRecord) formatSlotChoice(value) else value?.toString().orEmpty()
+                    return super.getListCellRendererComponent(list, text, index, isSelected, cellHasFocus)
                 }
-            }, "termora-masterpassword-sshkey").start()
-        } else {
-            // 未启用 ssh-key：直接进入密码阶段。
-            switchToPasswordPanel()
+            }
+
+            val defaultIdx = nonPasswordSlots.indexOfFirst { it.id == vault.defaultUnlockSlotId }
+            val firstAvailIdx = nonPasswordSlots.indexOfFirst { slotAvailabilities[it.id]?.available == true }
+            slotComboBox.selectedIndex = when {
+                defaultIdx >= 0 -> defaultIdx
+                firstAvailIdx >= 0 -> firstAvailIdx
+                else -> 0
+            }
+
+            val row = JPanel(BorderLayout(8, 0))
+            row.add(slotComboBox, BorderLayout.CENTER)
+            row.add(unlockWithSlotButton, BorderLayout.EAST)
+            slotPanel.add(row, BorderLayout.CENTER)
+
+            slotComboBox.addActionListener { refreshSlotUnlockButton() }
+            unlockWithSlotButton.addActionListener {
+                val selected = slotComboBox.selectedItem as? KeySlotRecord ?: return@addActionListener
+                startSlotUnlock(selected)
+            }
+            refreshSlotUnlockButton()
+
+            contentBox.add(slotPanel)
+            contentBox.add(Box.createVerticalStrut(10))
+            contentBox.add(JSeparator().apply { alignmentX = Component.LEFT_ALIGNMENT })
+            contentBox.add(Box.createVerticalStrut(10))
         }
 
-        // 模态阻塞；ssh 成功或密码正确时由回调置 isVisible=false。
-        // 解锁窗口只在启动阶段使用，隐藏后必须释放其原生 peer；否则 macOS 会把上一扇
-        // 窗口的渲染资源保留到主窗口创建阶段，增加首帧不刷新的概率。
+        val pwdPanel = JPanel(BorderLayout(8, 6)).apply {
+            alignmentX = Component.LEFT_ALIGNMENT
+        }
+        pwdPanel.add(JLabel(I18n.getString("termora.masterpassword.unlock.prompt")), BorderLayout.NORTH)
+        pwdPanel.add(passwordField, BorderLayout.CENTER)
+        errorLabel.foreground = UIManager.getColor("Component.error.focusedBorderColor")
+            ?: UIManager.getColor("Actions.Red")
+            ?: errorLabel.foreground
+        pwdPanel.add(errorLabel, BorderLayout.SOUTH)
+        contentBox.add(pwdPanel)
+
+        val south = JPanel()
+        val exitButton = JButton(I18n.getString("termora.masterpassword.unlock.cancel"))
+        south.add(okButton)
+        south.add(exitButton)
+
+        okButton.addActionListener { tryPasswordUnlock() }
+        exitButton.addActionListener { exitWithCleanup() }
+        passwordField.addActionListener { tryPasswordUnlock() }
+
+        mainPanel.add(contentBox, BorderLayout.CENTER)
+        mainPanel.add(south, BorderLayout.SOUTH)
+        return mainPanel
+    }
+
+    /**
+     * 驱动多槽位启动解锁流程并模态阻塞调用线程。
+     * 返回解锁出的 [DbSecret]，若用户放弃则返回 null（调用方退出）。
+     */
+    fun unlock(): DbSecret? {
+        val autoSlot = nonPasswordSlots.firstOrNull { slot ->
+            slot.id == vault.defaultUnlockSlotId &&
+                slotAvailabilities[slot.id]?.let { it.available && it.autoAttemptAllowed } == true
+        }
+        if (autoSlot != null) {
+            startSlotUnlock(autoSlot)
+        } else {
+            switchToMainPanel()
+        }
+
+        // 解锁窗口只在启动阶段使用，隐藏后必须释放原生 peer（规避 macOS 首帧假死）。
         return try {
             isVisible = true
             result
         } finally {
+            attemptSeq.incrementAndGet()
+            activeCancelAction.getAndSet(null)?.let { runCatching { it() } }
             dispose()
         }
     }
 
-    /** 切到密码输入卡片并抢占焦点（仅在 EDT 调用）。 */
-    private fun switchToPasswordPanel() {
-        cardLayout.show(cards, CARD_PASSWORD)
+    private fun startSlotUnlock(slot: KeySlotRecord) {
+        val avail = slotAvailabilities[slot.id]
+        if (avail == null || !avail.available) {
+            switchToMainPanel(avail?.reason ?: I18n.getString("termora.masterpassword.unlock.slot-failed"))
+            return
+        }
+
+        val seq = attemptSeq.incrementAndGet()
+        activeCancelAction.set(null)
+        errorLabel.text = " "
+        progressLabel.text = I18n.getString("termora.masterpassword.unlock.slot-progress", slotDisplayTitle(slot))
+        cardLayout.show(cards, CARD_PROGRESS)
+        rootPane.defaultButton = null
+
+        Thread({
+            val res = service.unlockWithSlotDetailed(
+                slot = slot,
+                owner = this,
+                onStatus = { statusMsg ->
+                    SwingUtilities.invokeLater {
+                        if (attemptSeq.get() == seq && statusMsg.isNotBlank()) {
+                            progressLabel.text = statusMsg
+                        }
+                    }
+                },
+                onCancelReady = { cancelFn ->
+                    if (attemptSeq.get() == seq) {
+                        activeCancelAction.set(cancelFn)
+                    } else {
+                        runCatching { cancelFn() }
+                    }
+                },
+                isCancelled = { attemptSeq.get() != seq },
+            )
+            SwingUtilities.invokeLater {
+                if (attemptSeq.get() != seq) {
+                    return@invokeLater
+                }
+                activeCancelAction.set(null)
+                when (res) {
+                    is SlotUnlockResult.Success -> {
+                        result = res.secret
+                        isVisible = false
+                    }
+
+                    is SlotUnlockResult.Failed -> {
+                        switchToMainPanel(if (res.cancelled) null else res.reason)
+                    }
+                }
+            }
+        }, "termora-masterpassword-slot").start()
+    }
+
+    private fun abortSlotAttemptAndSwitchToMain() {
+        attemptSeq.incrementAndGet()
+        activeCancelAction.getAndSet(null)?.let { cancelFn ->
+            runCatching { cancelFn() }
+        }
+        switchToMainPanel()
+    }
+
+    private fun switchToMainPanel(errorMessage: String? = null) {
+        errorLabel.text = errorMessage?.takeIf { it.isNotBlank() } ?: " "
+        cardLayout.show(cards, CARD_MAIN)
+        rootPane.defaultButton = okButton
         passwordField.requestFocusInWindow()
     }
 
-    private fun tryUnlock() {
-        // JPasswordField.getPassword() 返回 CharArray，直接传入即可。
+    private fun refreshSlotUnlockButton() {
+        val selected = slotComboBox.selectedItem as? KeySlotRecord
+        val avail = selected?.let { slotAvailabilities[it.id] }
+        unlockWithSlotButton.isEnabled = avail?.available == true
+        unlockWithSlotButton.toolTipText = avail?.reason
+    }
+
+    private fun formatSlotChoice(slot: KeySlotRecord): String {
+        val base = slotDisplayTitle(slot)
+        val avail = slotAvailabilities[slot.id]
+        val suffix = avail?.reason?.takeIf { !avail.available || !avail.autoAttemptAllowed }
+        return if (suffix != null) "$base ($suffix)" else base
+    }
+
+    private fun slotDisplayTitle(slot: KeySlotRecord): String {
+        val typeLabel = when (slot.type) {
+            KeySlotTypes.FIDO2_HMAC -> I18n.getString("termora.masterpassword.slot.type.fido2")
+            KeySlotTypes.SSH_AGENT -> I18n.getString("termora.masterpassword.slot.type.ssh")
+            else -> slot.type
+        }
+        val name = slot.label.ifBlank { typeLabel }
+        return if (slot.type == KeySlotTypes.FIDO2_HMAC) {
+            val sourceName = slot.params[Fido2HmacSlotProvider.PARAM_SOURCE]
+                ?.let { runCatching { app.termora.fido2.Fido2Source.valueOf(it) }.getOrNull() }
+                ?.let(SshSkDisplay::sourceLabel)
+            if (sourceName != null && !name.equals(sourceName, ignoreCase = true)) {
+                "$name · $sourceName"
+            } else {
+                "$name [$typeLabel]"
+            }
+        } else {
+            "$name [$typeLabel]"
+        }
+    }
+
+    private fun tryPasswordUnlock() {
         val pwd = passwordField.password
         try {
-            val secret = MasterPasswordService.loadMainPasswordEncryptedSecret(database, pwd)
+            val secret = service.unlockWithPassword(vault, pwd)
             if (secret != null) {
                 result = secret
                 isVisible = false
@@ -160,16 +315,21 @@ class MasterPasswordUnlockDialog(owner: Window?, private val database: org.jetbr
             }
             errorLabel.text = I18n.getString("termora.masterpassword.unlock.wrong")
             passwordField.selectAll()
+            passwordField.requestFocusInWindow()
         } finally {
-            // security-note: 用完立即清零，尽量缩短主密码 CharArray 在堆上的存活窗口。
-            // JPasswordField 内部已 copy 一份（getPassword 每次返回新数组），这里清的是本次副本。
-            java.util.Arrays.fill(pwd, 0.toChar())
+            Arrays.fill(pwd, 0.toChar())
         }
+    }
+
+    private fun exitWithCleanup() {
+        attemptSeq.incrementAndGet()
+        activeCancelAction.getAndSet(null)?.let { runCatching { it() } }
+        exitProcess(1)
     }
 
     private companion object {
         const val MAX_ATTEMPTS = 3
-        const val CARD_SSH = "ssh"
-        const val CARD_PASSWORD = "password"
+        const val CARD_PROGRESS = "progress"
+        const val CARD_MAIN = "main"
     }
 }

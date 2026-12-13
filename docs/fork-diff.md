@@ -6,7 +6,7 @@
 
 | 类别 | 说明 | 详细文档 |
 | --- | --- | --- |
-| 主密码与 SSH-Agent 解锁 | 使用 PBKDF2-HMAC-SHA512（210k）或本地 `ssh-agent` 签名派生密钥，AES-256-GCM 整体加密 `DbSecret`；支持两阶段解锁框与免密解锁回退 | [主密码机制](features/master-password.md) |
+| 主密码与多槽位解锁（口令 / FIDO2 `hmac-secret` / SSH Agent） | 基于统一 `KeySlotProvider` 多槽位保管库（`__DB_MASTER_SLOTS_V1`）独立包裹 `DbSecret`，支持主密码（PBKDF2-HMAC-SHA512 210k）、FIDO2 `hmac-secret`（Windows 11 22H2+ `webauthn.dll` 已实现外置安全密钥与 Windows Hello，支持多把备用钥匙及域分离 HKDF 派生）与本地 `ssh-agent` 并存，支持修改主密码不失效硬件槽位、并发更新槽位、旧版 v0 原子迁移、两版密文并存时解锁成功后备份旧键与启动默认/手动槽位解锁 | [主密码机制](features/master-password.md) |
 | 分栏工作区 | 新增临时分栏容器（支持多种分屏预设、窗格最大化与切换、容器内输入广播、多会话关闭二次确认、跨容器和跨窗口标签拖拽，以及非分栏多会话时拖至窗口边缘自动与下一会话建容器分栏） | - |
 | Windows 内嵌 RDP 客户端 | 基于 .NET Framework WinForms 集成原生 MSTSC ActiveX 宿主（`mstscax`），支持内嵌/外部切换、显示与重定向设置、右键连接信息浮窗与独立全屏窗口 | [RDP 主机设置](features/rdp.md) |
 | macOS 内置 FreeRDP 客户端 | 随包编译打包打补丁的 FreeRDP 3.34.1（`sdl-freerdp`）及非系统动态库，独立窗口运行并支持 VideoToolbox H.264、动态显示、MacAudio 与管道传密 | [RDP 主机设置](features/rdp.md)、[macOS FreeRDP 构建](development/freerdp-macos.md) |

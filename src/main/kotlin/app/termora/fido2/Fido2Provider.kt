@@ -19,6 +19,30 @@ internal interface Fido2Provider {
     fun sign(request: Fido2SignRequest, interaction: Fido2Interaction): Fido2Assertion
 
     fun listResident(application: String, interaction: Fido2Interaction): List<Fido2Credential>
+
+    fun enrollHmacSecret(
+        request: Fido2HmacEnrollRequest,
+        interaction: Fido2Interaction,
+    ): Fido2HmacCredential {
+        throw Fido2Exception.CapabilityUnavailable(
+            reason = Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
+            source = source,
+            operation = Fido2Operation.HMAC_SECRET,
+            message = "FIDO2 hmac-secret is not supported by $source",
+        )
+    }
+
+    fun evaluateHmacSecret(
+        request: Fido2HmacSecretRequest,
+        interaction: Fido2Interaction,
+    ): Fido2HmacSecretResult {
+        throw Fido2Exception.CapabilityUnavailable(
+            reason = Fido2UnavailableReason.UNSUPPORTED_BY_PLATFORM,
+            source = source,
+            operation = Fido2Operation.HMAC_SECRET,
+            message = "FIDO2 hmac-secret is not supported by $source",
+        )
+    }
 }
 
 /**
