@@ -34,6 +34,7 @@
 - **Windows 外部 RDP 密码加密改造**：外部 `mstsc.exe` 模式改用 Windows DPAPI（`Crypt32Util.cryptProtectData`）加密 `.rdp` 密码，移除 PowerShell 转换与剪贴板中转明文密码。
 - **macOS FreeRDP 容错与错误日志**：补充子进程标准错误尾部日志与失败诊断提示，防止启动或异常退出静默丢失信息。
 - **macOS 渲染与弹窗释放修复**：开发运行与打包参数禁用 Metal 渲染（`-Dsun.java2d.metal=false`，规避 JBR-9171 窗口假死），并在 `MasterPasswordUnlockDialog.unlock()` 结束后调用 `dispose()` 释放原生 peer。详见 [主密码机制](features/master-password.md)。
+- **终端渲染与 PTY 输出管线性能优化**：为 `TerminalLine` 引入脏标记与字素缓存，`TerminalDisplay` 启用按裁剪区渲染、纯 ASCII 合批绘制、背景/装饰合并与三级字体缓存（同步修复闪烁隐藏文本坐标偏移）；超链接与关键词高亮改为按行版本号增量缓存；`PtyConnectorReader` 接入空闲即时投递、按显示器刷新率（30Hz~144Hz，默认 60Hz）动态合批与背压控制；收敛全局光标闪烁调度并优化 `TerminalReader`、`TerminalLineBuffer` 及 ZModem 热路径数据结构。
 
 ## 3. 删减与行为变更
 

@@ -232,10 +232,13 @@ class TerminalPanel @JvmOverloads constructor(
         terminal.getTerminalModel().addDataListener(object : DataListener {
             override fun onChanged(key: DataKey<*>, data: Any) {
                 if (key == ScrollingModel.Scroll) {
+                    val scrollingModel = terminal.getScrollingModel()
                     val rows = terminal.getTerminalModel().getRows()
-                    scrollBar.maximum = terminal.getScrollingModel().getMaxVerticalScrollOffset() + rows
-                    scrollBar.value = terminal.getScrollingModel().getVerticalScrollOffset()
-                    scrollBar.visibleAmount = rows
+                    val newMax = scrollingModel.getMaxVerticalScrollOffset() + rows
+                    val newValue = scrollingModel.getVerticalScrollOffset()
+                    if (scrollBar.maximum != newMax || scrollBar.value != newValue || scrollBar.visibleAmount != rows) {
+                        scrollBar.setValues(newValue, rows, 0, newMax)
+                    }
                 }
             }
         })
@@ -302,6 +305,20 @@ class TerminalPanel @JvmOverloads constructor(
         if (terminalDisplay.isShowing) {
             terminalDisplay.repaint()
             scrollBar.repaint()
+        }
+    }
+
+    internal fun tickBlink(nowNanos: Long) {
+        if (!terminalDisplay.isShowing) return
+        val model = terminal.getTerminalModel()
+        val cursorNeedsRepaint =
+            model.getData(Focused, false) &&
+                model.getData(DataKey.ShowCursor) &&
+                terminalDisplay.inputMethodData.isNoTyping &&
+                terminalBlink.tickCursorBlink(nowNanos)
+        val textNeedsRepaint = terminalDisplay.hasVisibleBlinkText()
+        if (cursorNeedsRepaint || textNeedsRepaint) {
+            terminalDisplay.repaint()
         }
     }
 
@@ -505,10 +522,11 @@ class TerminalPanel @JvmOverloads constructor(
     }
 
     override fun paint(g: Graphics) {
-        background = Color(
-            terminal.getTerminalModel().getColorPalette()
-                .getColor(TerminalColor.Basic.BACKGROUND)
-        )
+        val bgRgb = terminal.getTerminalModel().getColorPalette()
+            .getColor(TerminalColor.Basic.BACKGROUND)
+        if ((background.rgb and 0xFFFFFF) != (bgRgb and 0xFFFFFF)) {
+            background = Color(bgRgb)
+        }
         super.paint(g)
     }
 

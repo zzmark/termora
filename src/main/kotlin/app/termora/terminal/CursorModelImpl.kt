@@ -14,25 +14,8 @@ open class CursorModelImpl(private val terminal: Terminal) : CursorModel {
 
     private var position = Position(x = 1, y = 1)
 
-    companion object {
-        private val log = LoggerFactory.getLogger(CursorModelImpl::class.java)
-    }
-
-
-    override fun getTerminal(): Terminal {
-        return terminal
-    }
-
-    override fun getPosition(): Position {
-        return if (terminal.getTerminalModel().isAlternateScreenBuffer())
-            getAlternateScreenBufferCursorModel().getPosition()
-        else
-            getNonAlternateScreenBufferCursorModel().getPosition()
-    }
-
-    override fun getAlternateScreenBufferCursorModel(): CursorModel {
-
-        return object : CursorModelImpl(terminal) {
+    private val alternateModel: CursorModel by lazy {
+        object : CursorModelImpl(terminal) {
             override fun getPosition(): Position {
                 return screenPosition
             }
@@ -51,8 +34,8 @@ open class CursorModelImpl(private val terminal: Terminal) : CursorModel {
         }
     }
 
-    override fun getNonAlternateScreenBufferCursorModel(): CursorModel {
-        return object : CursorModelImpl(terminal) {
+    private val nonAlternateModel: CursorModel by lazy {
+        object : CursorModelImpl(terminal) {
             override fun getPosition(): Position {
                 return position
             }
@@ -69,6 +52,27 @@ open class CursorModelImpl(private val terminal: Terminal) : CursorModel {
                 return this
             }
         }
+    }
+
+    companion object {
+        private val log = LoggerFactory.getLogger(CursorModelImpl::class.java)
+    }
+
+
+    override fun getTerminal(): Terminal {
+        return terminal
+    }
+
+    override fun getPosition(): Position {
+        return if (terminal.getTerminalModel().isAlternateScreenBuffer()) screenPosition else position
+    }
+
+    override fun getAlternateScreenBufferCursorModel(): CursorModel {
+        return alternateModel
+    }
+
+    override fun getNonAlternateScreenBufferCursorModel(): CursorModel {
+        return nonAlternateModel
     }
 
     override fun move(move: CursorMove) {
@@ -117,7 +121,7 @@ open class CursorModelImpl(private val terminal: Terminal) : CursorModel {
         val newCol = max(col, 1)
 
         if (terminal.getTerminalModel().isAlternateScreenBuffer()) {
-            getAlternateScreenBufferCursorModel().move(row = newRow, col = newCol)
+            screenPosition = Position(x = newCol, y = newRow)
             if (log.isTraceEnabled) {
                 log.trace(
                     "[Alternate Screen Buffer] Move Caret row:$newRow col:$newCol. Max col: ${
@@ -127,8 +131,8 @@ open class CursorModelImpl(private val terminal: Terminal) : CursorModel {
             }
 
         } else {
-            val old = getNonAlternateScreenBufferCursorModel().getPosition()
-            getNonAlternateScreenBufferCursorModel().move(row = newRow, col = newCol)
+            val old = position
+            position = Position(x = newCol, y = newRow)
             if (log.isTraceEnabled) {
                 log.trace(
                     "Move Caret old row:${old.y} col:${old.x} , row:$newRow col:$newCol. Max col: ${

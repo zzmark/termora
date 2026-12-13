@@ -14,11 +14,11 @@ class TerminalLineBuffer(
     /**
      * 当前可视区域的行
      */
-    private val screen: MutableList<TerminalLine> = mutableListOf()
+    private val screen = ArrayDeque<TerminalLine>()
 
     // AlternateScreenBuffer 模式没有历史
     // history lines
-    private val buffer = StrangeArrayList()
+    private val buffer = HistoryBuffer()
 
     private val cursorModel get() = terminal.getCursorModel()
     private val terminalModel get() = terminal.getTerminalModel()
@@ -28,43 +28,50 @@ class TerminalLineBuffer(
 
     companion object {
         private val log = LoggerFactory.getLogger(TerminalLineBuffer::class.java)
+
+        private fun isPureAscii(text: String): Boolean {
+            for (i in 0 until text.length) {
+                if (text[i].code >= 0x80) return false
+            }
+            return true
+        }
     }
 
-    private inner class StrangeArrayList : ArrayList<TerminalLine>() {
-        override fun addAll(elements: Collection<TerminalLine>): Boolean {
-            return canIUse { super.addAll(elements) } ?: false
+    private inner class HistoryBuffer {
+        private val deque = ArrayDeque<TerminalLine>()
+
+        val size: Int get() = deque.size
+
+        operator fun get(index: Int): TerminalLine = deque[index]
+
+        fun clear() {
+            deque.clear()
         }
 
-        override fun add(element: TerminalLine): Boolean {
-            return canIUse { super.add(element) } ?: false
+        fun removeLast(): TerminalLine = deque.removeLast()
+
+        fun add(element: TerminalLine) {
+            if (isAlternateScreenBuffer) return
+            deque.addLast(element)
+            trimOverflow()
         }
 
-        override fun addFirst(element: TerminalLine) {
-            canIUse { super.addFirst(element) }
+        fun addAll(elements: Collection<TerminalLine>) {
+            if (isAlternateScreenBuffer || elements.isEmpty()) return
+            deque.addAll(elements)
+            trimOverflow()
         }
 
-        override fun addLast(element: TerminalLine) {
-            canIUse { super.addLast(element) }
-        }
-
-        override fun add(index: Int, element: TerminalLine) {
-            canIUse { super.add(index, element) }
-        }
-
-        override fun addAll(index: Int, elements: Collection<TerminalLine>): Boolean {
-            return canIUse { super.addAll(index, elements) } ?: false
-        }
-
-        private inline fun <R> canIUse(block: () -> R): R? {
-            if (isAlternateScreenBuffer) return null
-            return block.invoke().apply {
-                if (!resizing) {
-                    while (size > terminalModel.getMaxRows()) {
-                        removeFirst()
-                        // 超出的行数，前 N 行已经被清理
-                        terminal.getTerminalModel().setData(DocumentImpl.OverflowLines, 1)
-                    }
+        private fun trimOverflow() {
+            if (resizing) return
+            val maxRows = terminalModel.getMaxRows()
+            val overflow = deque.size - maxRows
+            if (overflow > 0) {
+                repeat(overflow) {
+                    deque.removeFirst()
                 }
+                // 超出的行数，前 N 行已经被清理
+                terminal.getTerminalModel().setData(DocumentImpl.OverflowLines, overflow)
             }
         }
     }
@@ -163,11 +170,7 @@ class TerminalLineBuffer(
     }
 
     private fun newline(attr: TextStyle = TextStyle.Default): TerminalLine {
-        val line = TerminalLine()
-        for (i in 0 until terminalModel.getCols()) {
-            line.addChar(Pair(Char.Null, attr))
-        }
-        return line
+        return TerminalLine.createBlank(terminalModel.getCols(), attr)
     }
 
     private fun wrap() {
@@ -194,7 +197,8 @@ class TerminalLineBuffer(
         // 尝试换行
         wrap()
 
-        var buffer = CharBuffer(Normalizer.normalize(text, Normalizer.Form.NFC), currentTextStyle)
+        val normalized = if (isPureAscii(text)) text else Normalizer.normalize(text, Normalizer.Form.NFC)
+        var buffer = CharBuffer(normalized, currentTextStyle)
 
         // 如果超出了
         while (buffer.size - 1 + cursorModel.getPosition().x > terminalModel.getCols()) {
@@ -319,6 +323,18 @@ class TerminalLineBuffer(
      * @param count 添加多少行，从 top - 1 开始加，然后在 [bottom] 位置开始删。因为总量要保持不变
      */
     fun insertLines(top: Int, bottom: Int, count: Int) {
+        if (count <= 0) return
+
+        if (top == 1 && bottom >= screen.size) {
+            val attr = terminalModel.getData(DataKey.TextStyle)
+            repeat(count) {
+                screen.addFirst(newline(attr))
+            }
+            repeat(count) {
+                screen.removeLast()
+            }
+            return
+        }
 
         val tail = mutableListOf<TerminalLine>()
         for (i in 0 until screen.size - bottom) {
@@ -330,8 +346,9 @@ class TerminalLineBuffer(
             head.addLast(screen.removeFirst())
         }
 
+        val attr = terminalModel.getData(DataKey.TextStyle)
         for (i in 0 until count) {
-            screen.addFirst(newline(terminalModel.getData(DataKey.TextStyle)))
+            screen.addFirst(newline(attr))
         }
 
         for (i in 0 until count) {
@@ -350,6 +367,27 @@ class TerminalLineBuffer(
      * @param count 删除多少行，从 top - 1 开始删，然后在 [bottom] 位置补回来
      */
     fun deleteLines(top: Int, bottom: Int, count: Int) {
+        if (count <= 0) return
+
+        if (top == 1 && bottom >= screen.size) {
+            val attr = terminalModel.getData(DataKey.TextStyle)
+            val removeCount = min(count, screen.size)
+            if (isAlternateScreenBuffer) {
+                repeat(removeCount) { screen.removeFirst() }
+                repeat(count) { screen.addLast(newline(attr)) }
+            } else if (removeCount == 1 && count == 1) {
+                val line = screen.removeFirst()
+                screen.addLast(newline(attr))
+                buffer.add(line)
+            } else {
+                val removed = ArrayList<TerminalLine>(removeCount)
+                repeat(removeCount) { removed.add(screen.removeFirst()) }
+                repeat(count) { screen.addLast(newline(attr)) }
+                buffer.addAll(removed)
+            }
+            return
+        }
+
         val tail = mutableListOf<TerminalLine>()
         for (i in 0 until screen.size - bottom) {
             if (screen.isEmpty()) break
@@ -369,8 +407,9 @@ class TerminalLineBuffer(
         }
 
         screen.addAll(0, head)
+        val attr = terminalModel.getData(DataKey.TextStyle)
         for (i in 0 until count) {
-            screen.add(newline(terminalModel.getData(DataKey.TextStyle)))
+            screen.add(newline(attr))
         }
         screen.addAll(tail)
 

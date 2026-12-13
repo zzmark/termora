@@ -135,6 +135,11 @@ interface MarkupModel {
     fun getHighlighters(position: Position): List<Highlighter>
 
     /**
+     * 获取指定行上的所有标记（row 从 1 开始）
+     */
+    fun getHighlightersInLine(row: Int): List<Highlighter> = emptyList()
+
+    /**
      * 获取终端
      */
     fun getTerminal(): Terminal

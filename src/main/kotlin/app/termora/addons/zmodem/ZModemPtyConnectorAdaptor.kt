@@ -42,6 +42,26 @@ class ZModemPtyConnectorAdaptor(
 
     companion object {
         private val log = LoggerFactory.getLogger(ZModemPtyConnectorAdaptor::class.java)
+
+        internal fun indexOf(a: CharArray, length: Int, b: CharArray): Int {
+            if (length < b.size || b.isEmpty()) {
+                return -1
+            }
+            val limit = length - b.size
+            for (i in 0..limit) {
+                var matched = true
+                for (j in b.indices) {
+                    if (a[i + j] != b[j]) {
+                        matched = false
+                        break
+                    }
+                }
+                if (matched) {
+                    return i
+                }
+            }
+            return -1
+        }
     }
 
     private val prefix = charArrayOf(
@@ -64,7 +84,7 @@ class ZModemPtyConnectorAdaptor(
             return i
         }
 
-        val e = indexOf(Arrays.copyOfRange(buffer, 0, i), prefix)
+        val e = indexOf(buffer, i, prefix)
         if (e == -1) {
             return i
         }
@@ -82,19 +102,6 @@ class ZModemPtyConnectorAdaptor(
         )
 
         return e
-    }
-
-    private fun indexOf(a: CharArray, b: CharArray): Int {
-        if (a.size < b.size) {
-            return -1
-        }
-        for (i in 0..a.size - b.size) {
-            val range = Arrays.copyOfRange(a, i, i + b.size)
-            if (range.contentEquals(b)) {
-                return i
-            }
-        }
-        return -1
     }
 
     override fun write(buffer: ByteArray, offset: Int, len: Int) {

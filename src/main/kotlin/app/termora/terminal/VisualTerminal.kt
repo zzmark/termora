@@ -38,16 +38,21 @@ open class VisualTerminal : Terminal {
 
     override fun write(text: String) {
         reader.addLast(text)
-        while (reader.isNotEmpty()) {
-            try {
-                val c = reader.read()
-                getProcessor().process(c)
-            } catch (e: Exception) {
-                if (log.isWarnEnabled) {
-                    log.warn(e.message ?: e.toString(), e)
+        scrollingModel.beginBatch()
+        try {
+            while (reader.isNotEmpty()) {
+                try {
+                    val c = reader.read()
+                    getProcessor().process(c)
+                } catch (e: Exception) {
+                    if (log.isWarnEnabled) {
+                        log.warn(e.message ?: e.toString(), e)
+                    }
+                    continue
                 }
-                continue
             }
+        } finally {
+            scrollingModel.endBatch()
         }
         getTerminalModel().setData(Written, text)
     }

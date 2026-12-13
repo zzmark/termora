@@ -48,15 +48,15 @@ class SubstrFinder(
 
             substr.next(line)
 
-            val chars = line.chars()
+            val len = line.size()
             var x = 0
-            while (++x <= chars.size) {
-                val c = chars[x - 1]
-                if (c.first.isNull) break
-                if (c.first.isSoftHyphen) continue
-                if (!comparator.invoke(substr.at(substrIndex), c.first, ignoreCase, line, x, chars.size)) {
+            while (++x <= len) {
+                val ch = line.charAt(x - 1)
+                if (ch.isNull) break
+                if (ch.isSoftHyphen) continue
+                if (!comparator.invoke(substr.at(substrIndex), ch, ignoreCase, line, x, len)) {
                     // 如果当前字符和要查找的第一个字符匹配，那么回滚重新匹配
-                    if (comparator.invoke(substr.at(0), c.first, ignoreCase, line, x, chars.size)) {
+                    if (comparator.invoke(substr.at(0), ch, ignoreCase, line, x, len)) {
                         x -= substrIndex
                     }
                     substrIndex = 0

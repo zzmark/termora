@@ -8,6 +8,7 @@ import app.termora.split.SplitContainerTab
 import app.termora.terminal.DataKey
 import app.termora.terminal.PtyConnector
 import app.termora.terminal.Terminal
+import app.termora.terminal.panel.TerminalBlink
 import app.termora.terminal.panel.TerminalHyperlinkPaintListener
 import app.termora.terminal.panel.TerminalPanel
 import app.termora.terminal.panel.TerminalWriter
@@ -107,7 +108,13 @@ class TerminalPanelFactory : Disposable {
             coroutineScope.launch {
                 while (coroutineScope.isActive) {
                     delay(500.milliseconds)
-                    SwingUtilities.invokeLater { TerminalPanelFactory.getInstance().repaintAll() }
+                    SwingUtilities.invokeLater {
+                        TerminalBlink.toggleGlobalBlink()
+                        val nowNanos = System.nanoTime()
+                        TerminalPanelFactory.getInstance().getTerminalPanels().forEach {
+                            it.tickBlink(nowNanos)
+                        }
+                    }
                 }
             }
         }

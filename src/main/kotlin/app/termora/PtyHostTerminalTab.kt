@@ -34,6 +34,7 @@ abstract class PtyHostTerminalTab(
             TerminalLoggerDataListener.forTerminal(terminal)?.onKeyboardInput(bytes, charset)
         }
     }
+    private val displayFrameInterval = DisplayFrameIntervalTracker(terminalPanel)
     protected val ptyConnectorFactory get() = PtyConnectorFactory.getInstance()
 
     override fun start() {
@@ -203,7 +204,7 @@ abstract class PtyHostTerminalTab(
         readerJob?.cancel()
         val job = coroutineScope.launch(Dispatchers.IO) {
             try {
-                PtyConnectorReader(ptyConnectorDelegate, terminal).start()
+                PtyConnectorReader(ptyConnectorDelegate, terminal, displayFrameInterval).start()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -229,6 +230,7 @@ abstract class PtyHostTerminalTab(
 
     override fun dispose() {
         stop()
+        displayFrameInterval.dispose()
         Disposer.dispose(terminalPanel)
         super.dispose()
 
