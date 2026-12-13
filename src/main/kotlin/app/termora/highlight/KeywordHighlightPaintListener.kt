@@ -7,7 +7,6 @@ import app.termora.account.AccountManager
 import app.termora.database.DataType
 import app.termora.database.DatabaseChangedExtension
 import app.termora.plugin.internal.extension.DynamicExtensionHandler
-import app.termora.terminal.*
 import app.termora.terminal.panel.TerminalDisplay
 import app.termora.terminal.panel.TerminalPaintListener
 import app.termora.terminal.panel.TerminalPanel
@@ -18,6 +17,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
+import app.termora.terminal.Terminal
+import app.termora.terminal.Position
+import app.termora.terminal.document.Document
+import app.termora.terminal.document.TerminalLine
+import app.termora.terminal.document.TextStyle
+import app.termora.terminal.model.HighlighterRange
+import app.termora.terminal.model.TagHighlighter
+import app.termora.terminal.model.MarkupModel
+import app.termora.terminal.model.MarkupModelImpl
+import app.termora.terminal.model.FindKind
+import app.termora.terminal.model.CharArraySubstr
+import app.termora.terminal.model.SubstrFinder
+import app.termora.terminal.document.isNull
+import app.termora.terminal.document.isSoftHyphen
+import app.termora.terminal.document.isComplexCell
+import app.termora.terminal.model.isAlternateScreenBuffer
 
 internal class KeywordHighlightPaintListener private constructor(
     private val highlightsLoader: (() -> List<KeywordHighlight>)? = null,
@@ -387,8 +402,17 @@ internal class KeywordHighlightPaintListener private constructor(
                 for (j in 0 until len) {
                     val ch = line.charAt(j)
                     if (ch.isNull) break
-                    flatChars.append(ch)
-                    appendCoord(relRow + 1, j + 1)
+                    if (ch.isSoftHyphen) continue
+                    if (ch.isComplexCell) {
+                        val text = line.cellTextAt(j)
+                        for (k in 0 until text.length) {
+                            flatChars.append(text[k])
+                            appendCoord(relRow + 1, j + 1)
+                        }
+                    } else {
+                        flatChars.append(ch)
+                        appendCoord(relRow + 1, j + 1)
+                    }
                 }
                 relRow++
 
@@ -422,6 +446,8 @@ internal class KeywordHighlightPaintListener private constructor(
                 italic = keywordHighlight.italic,
                 underline = keywordHighlight.underline,
                 lineThrough = keywordHighlight.lineThrough,
+                fgRgb = false,
+                bgRgb = false,
             )
         }
     }

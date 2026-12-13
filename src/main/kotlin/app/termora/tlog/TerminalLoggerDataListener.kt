@@ -4,7 +4,6 @@ import app.termora.Host
 import app.termora.HostTerminalTab
 import app.termora.I18n
 import app.termora.TerminalPanelFactory
-import app.termora.terminal.*
 import org.slf4j.LoggerFactory
 import java.beans.PropertyChangeListener
 import java.nio.charset.Charset
@@ -13,6 +12,15 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
+import app.termora.terminal.Terminal
+import app.termora.terminal.VisualTerminal
+import app.termora.terminal.DataKey
+import app.termora.terminal.TerminalListener
+import app.termora.terminal.model.DataListener
+import app.termora.terminal.model.TerminalSize
+import app.termora.terminal.model.TerminalResize
+import app.termora.terminal.model.TerminalModel
+import app.termora.terminal.parser.TextProcessor
 
 class TerminalLoggerDataListener(private val terminal: Terminal) : DataListener {
     companion object {

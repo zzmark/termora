@@ -5,8 +5,8 @@ import app.termora.DynamicColor
 import app.termora.I18n
 import app.termora.Icons
 import app.termora.database.DatabaseManager
-import app.termora.terminal.ColorPalette
-import app.termora.terminal.TerminalColor
+import app.termora.terminal.color.ColorPalette
+import app.termora.terminal.color.TerminalColor
 import com.formdev.flatlaf.FlatClientProperties
 import com.formdev.flatlaf.extras.components.FlatTextField
 import com.formdev.flatlaf.extras.components.FlatToolBar

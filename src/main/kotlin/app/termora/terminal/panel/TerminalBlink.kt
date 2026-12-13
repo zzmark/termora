@@ -2,8 +2,11 @@ package app.termora.terminal.panel
 
 import app.termora.Disposable
 import app.termora.database.DatabaseManager
-import app.termora.terminal.*
 import java.util.concurrent.atomic.AtomicBoolean
+import app.termora.terminal.Terminal
+import app.termora.terminal.VisualTerminal
+import app.termora.terminal.DataKey
+import app.termora.terminal.model.DataListener
 
 class TerminalBlink private constructor(
     terminal: Terminal,

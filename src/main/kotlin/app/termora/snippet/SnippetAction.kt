@@ -5,7 +5,7 @@ import app.termora.I18n
 import app.termora.Icons
 import app.termora.actions.AnAction
 import app.termora.actions.AnActionEvent
-import app.termora.terminal.ControlCharacters
+import app.termora.terminal.parser.ControlCharacters
 import app.termora.terminal.panel.TerminalWriter
 
 class SnippetAction private constructor() : AnAction(I18n.getString("termora.snippet.title"), Icons.codeSpan) {

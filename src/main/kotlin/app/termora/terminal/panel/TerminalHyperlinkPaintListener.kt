@@ -3,12 +3,24 @@ package app.termora.terminal.panel
 import app.termora.Application
 import app.termora.ApplicationScope
 import app.termora.database.DatabaseManager
-import app.termora.terminal.*
 import java.awt.Graphics
 import java.net.URI
 import java.util.WeakHashMap
 import kotlin.math.max
 import kotlin.math.min
+import app.termora.terminal.Terminal
+import app.termora.terminal.Position
+import app.termora.terminal.document.Document
+import app.termora.terminal.document.TerminalLine
+import app.termora.terminal.model.HighlighterRange
+import app.termora.terminal.model.Highlighter
+import app.termora.terminal.model.HyperlinkHighlighter
+import app.termora.terminal.model.MarkupModel
+import app.termora.terminal.model.MarkupModelImpl
+import app.termora.terminal.document.Null
+import app.termora.terminal.document.SoftHyphen
+import app.termora.terminal.document.ComplexCell
+import app.termora.terminal.model.isAlternateScreenBuffer
 
 class TerminalHyperlinkPaintListener private constructor(
     private val hyperlinkEnabled: () -> Boolean,
@@ -203,11 +215,23 @@ class TerminalHyperlinkPaintListener private constructor(
                 } else if (c == Char.Null) {
                     break
                 }
-                ensureCoordCapacity(charCount + 1)
-                rowBuf[charCount] = row1Based
-                colBuf[charCount] = j + 1
-                charCount++
-                lineSb.append(c)
+                if (c == Char.ComplexCell) {
+                    val text = line.cellTextAt(j)
+                    if (text.isEmpty()) continue
+                    ensureCoordCapacity(charCount + text.length)
+                    for (k in 0 until text.length) {
+                        rowBuf[charCount] = row1Based
+                        colBuf[charCount] = j + 1
+                        charCount++
+                        lineSb.append(text[k])
+                    }
+                } else {
+                    ensureCoordCapacity(charCount + 1)
+                    rowBuf[charCount] = row1Based
+                    colBuf[charCount] = j + 1
+                    charCount++
+                    lineSb.append(c)
+                }
             }
 
             if (line.wrapped && i + 1 < endOffset) {

@@ -6,7 +6,7 @@ import app.termora.actions.MultipleAction
 import app.termora.highlight.KeywordHighlightPaintListener
 import app.termora.split.SplitContainerTab
 import app.termora.terminal.DataKey
-import app.termora.terminal.PtyConnector
+import app.termora.terminal.pty.PtyConnector
 import app.termora.terminal.Terminal
 import app.termora.terminal.panel.TerminalBlink
 import app.termora.terminal.panel.TerminalHyperlinkPaintListener

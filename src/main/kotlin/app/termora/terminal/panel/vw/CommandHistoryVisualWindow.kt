@@ -24,7 +24,6 @@ import java.io.File
 import java.util.*
 import javax.swing.*
 
-
 internal open class CommandHistoryVisualWindow(
     private val tab: HostTerminalTab,
     visualWindowManager: VisualWindowManager

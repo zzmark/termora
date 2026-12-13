@@ -1,9 +1,9 @@
 package app.termora.plugin.internal.local
 
 import app.termora.*
-import app.termora.terminal.PtyConnector
-import app.termora.terminal.PtyConnectorDelegate
-import app.termora.terminal.PtyProcessConnector
+import app.termora.terminal.pty.PtyConnector
+import app.termora.terminal.pty.PtyConnectorDelegate
+import app.termora.terminal.pty.PtyProcessConnector
 import org.apache.commons.io.Charsets
 import org.slf4j.LoggerFactory
 import java.nio.charset.StandardCharsets

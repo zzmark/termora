@@ -6,7 +6,7 @@ import app.termora.plugin.internal.badge.Badge
 import app.termora.plugin.internal.ssh.SSHTerminalTab
 import app.termora.plugin.internal.ssh.SSHTerminalTab.Companion.SSHSession
 import app.termora.terminal.DataKey
-import app.termora.terminal.DataListener
+import app.termora.terminal.model.DataListener
 import app.termora.transfer.*
 import com.formdev.flatlaf.FlatClientProperties
 import com.formdev.flatlaf.icons.FlatOptionPaneErrorIcon
@@ -36,7 +36,7 @@ import kotlin.io.path.absolutePathString
 import kotlin.math.max
 import kotlin.reflect.cast
 import kotlin.time.Duration.Companion.milliseconds
-
+import app.termora.terminal.Position
 
 internal class TransferVisualWindow(tab: SSHTerminalTab, visualWindowManager: VisualWindowManager) :
     SSHVisualWindow(tab, "Transfer", visualWindowManager), DataProvider {

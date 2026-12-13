@@ -1,14 +1,13 @@
 package app.termora
 
-import app.termora.terminal.ColorTheme
-import app.termora.terminal.DatabaseColorTheme
-import app.termora.terminal.TerminalColor
+import app.termora.terminal.color.ColorTheme
+import app.termora.terminal.color.DatabaseColorTheme
+import app.termora.terminal.color.TerminalColor
 import com.formdev.flatlaf.FlatDarkLaf
 import com.formdev.flatlaf.FlatLightLaf
 import com.formdev.flatlaf.FlatPropertiesLaf
 import com.formdev.flatlaf.util.SystemInfo
 import java.util.*
-
 
 interface LafTag
 interface LightLafTag : LafTag

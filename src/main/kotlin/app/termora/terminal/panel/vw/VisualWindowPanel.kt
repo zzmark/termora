@@ -12,7 +12,7 @@ import javax.imageio.ImageIO
 import javax.swing.*
 import kotlin.math.max
 import kotlin.math.min
-
+import app.termora.terminal.Position
 
 open class VisualWindowPanel(protected val id: String, protected val visualWindowManager: VisualWindowManager) :
     JPanel(BorderLayout()), VisualWindow {

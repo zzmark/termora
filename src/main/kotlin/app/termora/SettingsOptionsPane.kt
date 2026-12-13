@@ -7,11 +7,11 @@ import app.termora.database.DatabaseManager
 import app.termora.keymap.KeymapPanel
 import app.termora.highlight.MyColorPickerDialog
 import app.termora.plugin.ExtensionManager
-import app.termora.terminal.CursorStyle
-import app.termora.terminal.CustomTheme
+import app.termora.terminal.model.CursorStyle
+import app.termora.terminal.color.CustomTheme
 import app.termora.terminal.DataKey
-import app.termora.terminal.DatabaseColorTheme
-import app.termora.terminal.TerminalColor
+import app.termora.terminal.color.DatabaseColorTheme
+import app.termora.terminal.color.TerminalColor
 import app.termora.terminal.panel.FloatingToolbarPanel
 import app.termora.terminal.panel.TerminalPanel
 import app.termora.transfer.TransportTerminalTab
@@ -48,7 +48,6 @@ import javax.swing.JSpinner.NumberEditor
 import javax.swing.event.DocumentEvent
 import javax.swing.event.PopupMenuEvent
 import javax.swing.event.PopupMenuListener
-
 
 class SettingsOptionsPane : OptionsPane() {
     private val owner get() = SwingUtilities.getWindowAncestor(this@SettingsOptionsPane)

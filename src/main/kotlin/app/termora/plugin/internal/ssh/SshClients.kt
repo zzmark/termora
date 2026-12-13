@@ -5,7 +5,7 @@ import app.termora.database.DatabaseManager
 import app.termora.keyboardinteractive.TerminalUserInteraction
 import app.termora.keymgr.OhKeyPairKeyPairProvider
 import app.termora.ssh.sk.SshSkSignatures
-import app.termora.terminal.TerminalSize
+import app.termora.terminal.model.TerminalSize
 import app.termora.x11.X11ChannelFactory
 import com.formdev.flatlaf.FlatLaf
 import com.formdev.flatlaf.util.FontUtils
@@ -245,6 +245,14 @@ object SshClients {
         return hostManager.getHost(id)
     }
 
+    internal fun buildShellEnvironment(ptyType: String, host: Host): MutableMap<String, String> {
+        val env = mutableMapOf<String, String>()
+        env["TERM"] = ptyType
+        env["COLORTERM"] = "truecolor"
+        env.putAll(host.options.envs())
+        return env
+    }
+
     /**
      * 打开一个 Shell
      */
@@ -261,9 +269,7 @@ object SshClients {
         configuration.ptyLines = size.rows
         configuration.ptyType = "xterm-256color"
 
-        val env = mutableMapOf<String, String>()
-        env["TERM"] = configuration.ptyType
-        env.putAll(host.options.envs())
+        val env = buildShellEnvironment(configuration.ptyType, host)
 
         val channel = session.createShellChannel(configuration, env)
         channel.isAgentForwarding = host.options.extras["forwardAgent"]?.toBoolean() == true

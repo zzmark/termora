@@ -1,6 +1,6 @@
 package app.termora
 
-import app.termora.terminal.StreamPtyConnector
+import app.termora.terminal.pty.StreamPtyConnector
 import org.apache.sshd.client.channel.ChannelShell
 import org.apache.sshd.client.channel.ClientChannelEvent
 import java.io.InputStreamReader

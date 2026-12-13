@@ -4,7 +4,6 @@ import app.termora.DynamicColor
 import app.termora.assertEventDispatchThread
 import app.termora.database.DatabaseManager
 import app.termora.swingCoroutineScope
-import app.termora.terminal.*
 import com.formdev.flatlaf.util.SystemInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -20,7 +19,22 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.time.Duration
-
+import app.termora.terminal.Terminal
+import app.termora.terminal.DataKey
+import app.termora.terminal.Position
+import app.termora.terminal.color.TerminalColor
+import app.termora.terminal.document.TerminalLine
+import app.termora.terminal.document.TextStyle
+import app.termora.terminal.model.TerminalSize
+import app.termora.terminal.model.CursorStyle
+import app.termora.terminal.model.SelectionModelImpl
+import app.termora.terminal.model.Highlighter
+import app.termora.terminal.model.TerminalProgressState
+import app.termora.terminal.model.TerminalProgress
+import app.termora.terminal.document.Null
+import app.termora.terminal.document.Space
+import app.termora.terminal.document.SoftHyphen
+import app.termora.terminal.model.isAlternateScreenBuffer
 
 internal interface TerminalFontConfig {
     val font: String
@@ -55,15 +69,17 @@ class TerminalDisplay private constructor(
 
     companion object {
         private const val FLAG_NEED_BG = 1 shl 0
-        private const val FLAG_UNDERLINE = 1 shl 1
-        private const val FLAG_LINE_THROUGH = 1 shl 2
-        private const val FLAG_DOUBLY_UNDERLINE = 1 shl 3
-        private const val FLAG_DIM = 1 shl 4
-        private const val FLAG_CARET = 1 shl 5
-        private const val FLAG_HIDE_TEXT = 1 shl 6
-        private const val FLAG_WHITESPACE = 1 shl 7
-        private const val FLAG_ASCII_SINGLE = 1 shl 8
-        private const val DECO_MASK = FLAG_UNDERLINE or FLAG_LINE_THROUGH or FLAG_DOUBLY_UNDERLINE
+        private const val FLAG_LINE_THROUGH = 1 shl 1
+        private const val FLAG_OVERLINE = 1 shl 2
+        private const val FLAG_DIM = 1 shl 3
+        private const val FLAG_CARET = 1 shl 4
+        private const val FLAG_HIDE_TEXT = 1 shl 5
+        private const val FLAG_WHITESPACE = 1 shl 6
+        private const val FLAG_ASCII_SINGLE = 1 shl 7
+        private const val FLAG_HAS_UL_COLOR = 1 shl 8
+        private const val UL_STYLE_SHIFT = 9
+        private const val UL_STYLE_MASK = 0x7 shl UL_STYLE_SHIFT
+        private const val DECO_MASK = UL_STYLE_MASK or FLAG_LINE_THROUGH or FLAG_OVERLINE
 
         private const val MASK_BOLD = 1L shl 0
         private const val MASK_ITALIC = 1L shl 1
@@ -73,6 +89,17 @@ class TerminalDisplay private constructor(
         private const val MASK_BLINK = 1L shl 5
         private const val MASK_DIM = 1L shl 6
         private const val MASK_DOUBLY_UNDERLINE = 1L shl 7
+        private const val MASK_FG_RGB = 1L shl 8
+        private const val MASK_BG_RGB = 1L shl 9
+        private const val MASK_HIDDEN = 1L shl 10
+        private const val MASK_OVERLINE = 1L shl 11
+
+        private val STROKE_DOTTED = BasicStroke(
+            1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(1f, 2f), 0f
+        )
+        private val STROKE_DASHED = BasicStroke(
+            1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(4f, 2f), 0f
+        )
 
         private val ASCII_PRINTABLE = CharArray(95) { (0x20 + it).toChar() }.concatToString()
 
@@ -123,12 +150,15 @@ class TerminalDisplay private constructor(
     private var cellW = IntArray(0)
     private var cellFg = IntArray(0)
     private var cellBg = IntArray(0)
+    private var cellUlColor = IntArray(0)
     private var cellFlags = IntArray(0)
     private var cellChars = CharArray(0)
     private var cellTexts = arrayOfNulls<String>(0)
     private var cellFonts = arrayOfNulls<Font>(0)
     private var cellFontGridAligned = BooleanArray(0)
     private var asciiRunBuf = CharArray(0)
+    private var lastReportedCellWidth = 0
+    private var lastReportedCellHeight = 0
 
     /** 仅用于测试验证批量绘制与单格绘制像素一致性 */
     internal var disableAsciiRunBatching = false
@@ -175,6 +205,42 @@ class TerminalDisplay private constructor(
         drawLineNumber(g)
         // 渲染之后
         drawAfter(g)
+        // 渲染 OSC 9;4 顶部任务进度条
+        drawProgressBar(g, renderWidth)
+    }
+
+    private fun drawProgressBar(g: Graphics2D, renderWidth: Int) {
+        val progress = terminal.getTerminalModel().getData(DataKey.Progress, TerminalProgress.None)
+        if (progress.state == TerminalProgressState.HIDDEN || renderWidth <= 0) {
+            return
+        }
+        val barHeight = 3
+        val color = when (progress.state) {
+            TerminalProgressState.NORMAL -> Color(0x2E, 0xA0, 0x43)
+            TerminalProgressState.ERROR -> Color(0xD7, 0x3A, 0x49)
+            TerminalProgressState.PAUSED -> Color(0xD2, 0x99, 0x22)
+            TerminalProgressState.INDETERMINATE -> Color(0x38, 0x8B, 0xFD)
+            TerminalProgressState.HIDDEN -> return
+        }
+        val oldColor = g.color
+        try {
+            g.color = Color(color.red, color.green, color.blue, 48)
+            g.fillRect(0, 0, renderWidth, barHeight)
+            g.color = color
+            if (progress.state == TerminalProgressState.INDETERMINATE) {
+                val segmentWidth = max(16, renderWidth / 3).coerceAtMost(renderWidth)
+                val x = (renderWidth - segmentWidth) / 2
+                g.fillRect(x, 0, segmentWidth, barHeight)
+            } else {
+                val pct = progress.progress.coerceIn(0, 100)
+                if (pct > 0) {
+                    val fillWidth = max(2, (renderWidth * pct) / 100).coerceAtMost(renderWidth)
+                    g.fillRect(0, 0, fillWidth, barHeight)
+                }
+            }
+        } finally {
+            g.color = oldColor
+        }
     }
 
     private fun setupAntialiasing(graphics: Graphics) {
@@ -314,6 +380,15 @@ class TerminalDisplay private constructor(
             monospacedFont = Font(Font.MONOSPACED, font.style, font.size)
             clearFontCaches()
         }
+
+        val fm = getFontMetrics(font)
+        val cw = fm.charWidth('W')
+        val ch = fm.height
+        if (cw > 0 && ch > 0 && (cw != lastReportedCellWidth || ch != lastReportedCellHeight)) {
+            lastReportedCellWidth = cw
+            lastReportedCellHeight = ch
+            terminal.getTerminalModel().setData(DataKey.CellSize, TerminalSize(rows = ch, cols = cw))
+        }
     }
 
     /**
@@ -344,6 +419,20 @@ class TerminalDisplay private constructor(
 
         // 行和列是从 1 开始的
         return Position(x = x, y = y)
+    }
+
+    /**
+     * XY像素点转视口 1-based 网格坐标（用于 xterm 鼠标追踪上报）
+     */
+    fun pointToViewportPosition(point: Point): Position {
+        val charWidth = max(1, getAverageCharWidth())
+        val lineHeight = max(1, getLineHeight())
+        val model = terminal.getTerminalModel()
+        val cols = max(1, model.getCols())
+        val rows = max(1, model.getRows())
+        val col = (max(0, point.x) / charWidth + 1).coerceIn(1, cols)
+        val row = (max(0, point.y) / lineHeight + 1).coerceIn(1, rows)
+        return Position(x = col, y = row)
     }
 
     internal fun hasVisibleBlinkText(): Boolean {
@@ -377,6 +466,7 @@ class TerminalDisplay private constructor(
         cellW = IntArray(cols)
         cellFg = IntArray(cols)
         cellBg = IntArray(cols)
+        cellUlColor = IntArray(cols)
         cellFlags = IntArray(cols)
         cellChars = CharArray(cols)
         cellTexts = arrayOfNulls(cols)
@@ -509,11 +599,15 @@ class TerminalDisplay private constructor(
             if (!imeTyping || row != imeRow) {
                 if (line.isAsciiOnly()) {
                     val effectiveLen = min(line.effectiveLength(), cols)
+                    val hasUl = line.hasUnderlineColors()
+                    val hasLinks = line.hasHyperlinks()
                     var idx = 0
                     while (j <= cols && idx < effectiveLen) {
                         val rawCh = line.charAt(idx)
                         val ch = if (rawCh == Char.Null) Char.Space else rawCh
                         val styleValue = line.styleValueAt(idx)
+                        val ulColor = if (hasUl) line.underlineColorAt(idx) else -1
+                        val hasOsc8 = hasLinks && line.hyperlinkAt(idx) != null
                         val flags = emitCell(
                             cellIndex = cellCount,
                             colJ = j,
@@ -521,6 +615,8 @@ class TerminalDisplay private constructor(
                             xOffset = xOffset,
                             averageCharWidth = averageCharWidth,
                             styleValue = styleValue,
+                            ulColor = ulColor,
+                            hasOsc8Link = hasOsc8,
                             isAsciiSingle = true,
                             singleChar = ch,
                             cellText = null,
@@ -570,6 +666,8 @@ class TerminalDisplay private constructor(
                             xOffset = xOffset,
                             averageCharWidth = averageCharWidth,
                             styleValue = cell.style.value,
+                            ulColor = cell.underlineColor,
+                            hasOsc8Link = cell.hasHyperlink,
                             isAsciiSingle = isAsciiSingle,
                             singleChar = if (isAsciiSingle) text[0] else Char.Null,
                             cellText = if (isAsciiSingle) null else text,
@@ -616,6 +714,8 @@ class TerminalDisplay private constructor(
                         xOffset = xOffset,
                         averageCharWidth = averageCharWidth,
                         styleValue = 0L,
+                        ulColor = -1,
+                        hasOsc8Link = false,
                         isAsciiSingle = true,
                         singleChar = Char.Space,
                         cellText = null,
@@ -679,6 +779,8 @@ class TerminalDisplay private constructor(
                         xOffset = xOffset,
                         averageCharWidth = averageCharWidth,
                         styleValue = styleValue,
+                        ulColor = -1,
+                        hasOsc8Link = false,
                         isAsciiSingle = isAsciiSingle,
                         singleChar = if (isAsciiSingle) text[0] else Char.Null,
                         cellText = if (isAsciiSingle) null else text,
@@ -715,7 +817,8 @@ class TerminalDisplay private constructor(
                 }
             }
 
-            if (cellCount == 0) continue
+            val lineHasImages = line.hasImages()
+            if (cellCount == 0 && !lineHasImages) continue
 
             val rowTopY = (i - 1) * lineHeight
             val rowBottomY = i * lineHeight
@@ -737,6 +840,11 @@ class TerminalDisplay private constructor(
                 }
                 g.color = getAwtColor(bgRgb)
                 g.fillRect(startX, rowTopY, endX - startX, lineHeight)
+            }
+
+            // Pass 1.5：渲染该行内嵌 Sixel 图像切片
+            if (lineHasImages) {
+                drawRowImages(g, line, rowTopY, averageCharWidth, lineHeight)
             }
 
             // Pass 2a：非光标格装饰线合并绘制
@@ -807,7 +915,17 @@ class TerminalDisplay private constructor(
                     hasActiveColor = false
 
                     if (!hideText && (flags and DECO_MASK) != 0) {
-                        drawCellDecorations(g, cellX[c], cellW[c], rowBottomY, lineHeight, strokeWidth, flags)
+                        drawCellDecorations(
+                            g = g,
+                            xOffset = cellX[c],
+                            charWidth = cellW[c],
+                            rowBottomY = rowBottomY,
+                            lineHeight = lineHeight,
+                            strokeWidth = strokeWidth,
+                            flags = flags,
+                            fgColor = fgColor,
+                            ulColorRgb = cellUlColor[c],
+                        )
                     }
 
                     if (imeTyping || cursorBlink || !hasFocus) {
@@ -969,6 +1087,8 @@ class TerminalDisplay private constructor(
         xOffset: Int,
         averageCharWidth: Int,
         styleValue: Long,
+        ulColor: Int,
+        hasOsc8Link: Boolean,
         isAsciiSingle: Boolean,
         singleChar: Char,
         cellText: String?,
@@ -999,8 +1119,10 @@ class TerminalDisplay private constructor(
         var effStyleValue = styleValue
         val rawBg = ((effStyleValue ushr 16) and 0xFFFFFFL).toInt()
         val rawFg = ((effStyleValue ushr 40) and 0xFFFFFFL).toInt()
-        var bg = if (rawBg == 0) defaultBg else if (rawBg <= 16) ansiColors[rawBg] else rawBg
-        var fg = if (rawFg == 0) defaultFg else if (rawFg <= 16) ansiColors[rawFg] else rawFg
+        val isBgRgb = (effStyleValue and MASK_BG_RGB) != 0L
+        val isFgRgb = (effStyleValue and MASK_FG_RGB) != 0L
+        var bg = if (isBgRgb) rawBg else if (rawBg == 0) defaultBg else if (rawBg <= 16) ansiColors[rawBg] else rawBg
+        var fg = if (isFgRgb) rawFg else if (rawFg == 0) defaultFg else if (rawFg <= 16) ansiColors[rawFg] else rawFg
 
         if (reverseVideo || (effStyleValue and MASK_INVERSE) != 0L) {
             val tmp = fg
@@ -1019,8 +1141,10 @@ class TerminalDisplay private constructor(
                     effStyleValue = hs.value
                     val hFg = hs.foreground
                     val hBg = hs.background
-                    fg = if (hFg == 0) defaultFg else if (hFg <= 16) ansiColors[hFg] else hFg
-                    bg = if (hBg == 0) defaultBg else if (hBg <= 16) ansiColors[hBg] else hBg
+                    val hFgRgb = (effStyleValue and MASK_FG_RGB) != 0L
+                    val hBgRgb = (effStyleValue and MASK_BG_RGB) != 0L
+                    fg = if (hFgRgb) hFg else if (hFg == 0) defaultFg else if (hFg <= 16) ansiColors[hFg] else hFg
+                    bg = if (hBgRgb) hBg else if (hBg == 0) defaultBg else if (hBg <= 16) ansiColors[hBg] else hBg
                 }
             }
         }
@@ -1045,23 +1169,39 @@ class TerminalDisplay private constructor(
         if ((effStyleValue and MASK_INVERSE) != 0L || bg != defaultBg) {
             flags = flags or FLAG_NEED_BG
         }
-        if ((effStyleValue and MASK_UNDERLINE) != 0L) {
-            flags = flags or FLAG_UNDERLINE
+        val rawUlStyle = ((effStyleValue ushr 12) and 0x7L).toInt()
+        var effUlStyle = when {
+            rawUlStyle != TextStyle.UNDERLINE_NONE -> rawUlStyle
+            (effStyleValue and MASK_DOUBLY_UNDERLINE) != 0L -> TextStyle.UNDERLINE_DOUBLE
+            (effStyleValue and MASK_UNDERLINE) != 0L -> TextStyle.UNDERLINE_SINGLE
+            else -> TextStyle.UNDERLINE_NONE
+        }
+        if (effUlStyle == TextStyle.UNDERLINE_NONE && hasOsc8Link) {
+            effUlStyle = TextStyle.UNDERLINE_SINGLE
+        }
+        if (effUlStyle != TextStyle.UNDERLINE_NONE) {
+            flags = flags or ((effUlStyle and 0x7) shl UL_STYLE_SHIFT)
         }
         if ((effStyleValue and MASK_LINE_THROUGH) != 0L) {
             flags = flags or FLAG_LINE_THROUGH
         }
-        if ((effStyleValue and MASK_DOUBLY_UNDERLINE) != 0L) {
-            flags = flags or FLAG_DOUBLY_UNDERLINE
+        if ((effStyleValue and MASK_OVERLINE) != 0L) {
+            flags = flags or FLAG_OVERLINE
         }
         if ((effStyleValue and MASK_DIM) != 0L) {
             flags = flags or FLAG_DIM
         }
-        if ((effStyleValue and MASK_BLINK) != 0L && !blink) {
+        if ((effStyleValue and MASK_HIDDEN) != 0L || ((effStyleValue and MASK_BLINK) != 0L && !blink)) {
             flags = flags or FLAG_HIDE_TEXT
         }
         if (showCursor && isCursorLine && colJ == cursorCol) {
             flags = flags or FLAG_CARET
+        }
+        if (ulColor >= 0) {
+            flags = flags or FLAG_HAS_UL_COLOR
+            cellUlColor[cellIndex] = ulColor
+        } else {
+            cellUlColor[cellIndex] = -1
         }
 
         val styleBits = ((effStyleValue and MASK_BOLD).toInt()) or ((effStyleValue and MASK_ITALIC).toInt())
@@ -1101,11 +1241,6 @@ class TerminalDisplay private constructor(
         lineHeight: Int,
         strokeWidth: Int,
     ) {
-        val underlineY = rowBottomY - strokeWidth
-        val lineThroughY = rowBottomY - lineHeight / 2
-        val doubleLowerY = rowBottomY
-        val doubleUpperY = rowBottomY - 3
-
         var k = 0
         while (k < cellCount) {
             val f = cellFlags[k]
@@ -1116,32 +1251,29 @@ class TerminalDisplay private constructor(
             val fgRgb = cellFg[k]
             val isDim = (f and FLAG_DIM) != 0
             val deco = f and DECO_MASK
+            val hasUlColor = (f and FLAG_HAS_UL_COLOR) != 0
+            val ulColorRgb = cellUlColor[k]
             val startX = cellX[k]
             var endX = startX + cellW[k]
             k++
             while (k < cellCount) {
                 val nf = cellFlags[k]
                 if ((nf and FLAG_CARET) != 0 || (nf and FLAG_HIDE_TEXT) != 0) break
-                if ((nf and DECO_MASK) != deco || cellFg[k] != fgRgb || ((nf and FLAG_DIM) != 0) != isDim) break
+                val nHasUlColor = (nf and FLAG_HAS_UL_COLOR) != 0
+                if ((nf and DECO_MASK) != deco ||
+                    cellFg[k] != fgRgb ||
+                    ((nf and FLAG_DIM) != 0) != isDim ||
+                    nHasUlColor != hasUlColor ||
+                    (hasUlColor && cellUlColor[k] != ulColorRgb)
+                ) {
+                    break
+                }
                 endX += cellW[k]
                 k++
             }
 
-            g.color = if (isDim) getDimAwtColor(fgRgb) else getAwtColor(fgRgb)
-            if ((deco and FLAG_UNDERLINE) != 0) {
-                g.drawLine(startX, underlineY, endX, underlineY)
-            }
-            if ((deco and FLAG_LINE_THROUGH) != 0) {
-                g.drawLine(startX, lineThroughY, endX, lineThroughY)
-            }
-            if ((deco and FLAG_DOUBLY_UNDERLINE) != 0) {
-                if ((deco and FLAG_UNDERLINE) != 0) {
-                    g.drawLine(startX, doubleUpperY, endX, doubleUpperY)
-                } else {
-                    g.drawLine(startX, doubleLowerY, endX, doubleLowerY)
-                    g.drawLine(startX, doubleUpperY, endX, doubleUpperY)
-                }
-            }
+            val fgColor = if (isDim) getDimAwtColor(fgRgb) else getAwtColor(fgRgb)
+            drawDecorationsForSpan(g, startX, endX, rowBottomY, lineHeight, strokeWidth, f, fgColor, ulColorRgb)
         }
     }
 
@@ -1153,23 +1285,147 @@ class TerminalDisplay private constructor(
         lineHeight: Int,
         strokeWidth: Int,
         flags: Int,
+        fgColor: Color,
+        ulColorRgb: Int,
     ) {
-        val endX = xOffset + charWidth
-        if ((flags and FLAG_UNDERLINE) != 0) {
-            val uy = rowBottomY - strokeWidth
-            g.drawLine(xOffset, uy, endX, uy)
-        }
-        if ((flags and FLAG_LINE_THROUGH) != 0) {
-            val ly = rowBottomY - lineHeight / 2
-            g.drawLine(xOffset, ly, endX, ly)
-        }
-        if ((flags and FLAG_DOUBLY_UNDERLINE) != 0) {
-            if ((flags and FLAG_UNDERLINE) != 0) {
-                g.drawLine(xOffset, rowBottomY - 3, endX, rowBottomY - 3)
-            } else {
-                g.drawLine(xOffset, rowBottomY, endX, rowBottomY)
-                g.drawLine(xOffset, rowBottomY - 3, endX, rowBottomY - 3)
+        drawDecorationsForSpan(
+            g = g,
+            startX = xOffset,
+            endX = xOffset + charWidth,
+            rowBottomY = rowBottomY,
+            lineHeight = lineHeight,
+            strokeWidth = strokeWidth,
+            flags = flags,
+            fgColor = fgColor,
+            ulColorRgb = ulColorRgb,
+        )
+    }
+
+    private fun drawDecorationsForSpan(
+        g: Graphics2D,
+        startX: Int,
+        endX: Int,
+        rowBottomY: Int,
+        lineHeight: Int,
+        strokeWidth: Int,
+        flags: Int,
+        fgColor: Color,
+        ulColorRgb: Int,
+    ) {
+        if (endX <= startX) return
+        val ulStyle = (flags and UL_STYLE_MASK) ushr UL_STYLE_SHIFT
+        val hasOverline = (flags and FLAG_OVERLINE) != 0
+        val hasLineThrough = (flags and FLAG_LINE_THROUGH) != 0
+
+        if (hasOverline || hasLineThrough) {
+            g.color = fgColor
+            if (hasOverline) {
+                val overlineY = rowBottomY - lineHeight
+                g.drawLine(startX, overlineY, endX, overlineY)
             }
+            if (hasLineThrough) {
+                val lineThroughY = rowBottomY - lineHeight / 2
+                g.drawLine(startX, lineThroughY, endX, lineThroughY)
+            }
+        }
+
+        if (ulStyle != TextStyle.UNDERLINE_NONE) {
+            val ulColor = if ((flags and FLAG_HAS_UL_COLOR) != 0) getAwtColor(ulColorRgb) else fgColor
+            g.color = ulColor
+            when (ulStyle) {
+                TextStyle.UNDERLINE_SINGLE -> {
+                    val uy = rowBottomY - strokeWidth
+                    g.drawLine(startX, uy, endX, uy)
+                }
+
+                TextStyle.UNDERLINE_DOUBLE -> {
+                    val lowerY = rowBottomY - 1
+                    val upperY = rowBottomY - 3
+                    g.drawLine(startX, lowerY, endX, lowerY)
+                    g.drawLine(startX, upperY, endX, upperY)
+                }
+
+                TextStyle.UNDERLINE_CURLY -> {
+                    drawCurlyUnderline(g, startX, endX, rowBottomY)
+                }
+
+                TextStyle.UNDERLINE_DOTTED -> {
+                    val uy = rowBottomY - strokeWidth
+                    val oldStroke = g.stroke
+                    g.stroke = STROKE_DOTTED
+                    try {
+                        g.drawLine(startX, uy, endX, uy)
+                    } finally {
+                        g.stroke = oldStroke
+                    }
+                }
+
+                TextStyle.UNDERLINE_DASHED -> {
+                    val uy = rowBottomY - strokeWidth
+                    val oldStroke = g.stroke
+                    g.stroke = STROKE_DASHED
+                    try {
+                        g.drawLine(startX, uy, endX, uy)
+                    } finally {
+                        g.stroke = oldStroke
+                    }
+                }
+            }
+        }
+    }
+
+    private fun drawCurlyUnderline(g: Graphics2D, startX: Int, endX: Int, rowBottomY: Int) {
+        val highY = rowBottomY - 3
+        val lowY = rowBottomY - 1
+        var curX = startX
+        var nextVertex = ((curX / 3) + 1) * 3
+        while (curX < endX) {
+            val segEnd = min(endX, nextVertex)
+            val y1 = kotlin.math.round(curlyYAt(curX, highY, lowY)).toInt()
+            val y2 = kotlin.math.round(curlyYAt(segEnd, highY, lowY)).toInt()
+            g.drawLine(curX, y1, segEnd, y2)
+            curX = segEnd
+            nextVertex += 3
+        }
+    }
+
+    private fun drawRowImages(
+        g: Graphics2D,
+        line: TerminalLine,
+        rowTopY: Int,
+        averageCharWidth: Int,
+        lineHeight: Int,
+    ) {
+        val slices = line.imageSlices() ?: return
+        for (slice in slices) {
+            if (slice.srcHeight <= 0 || slice.srcWidth <= 0) continue
+            val img = slice.image.image
+            val dx1 = slice.startCol * averageCharWidth
+            val dy1 = rowTopY
+            val dh = slice.srcHeight.coerceAtMost(lineHeight)
+            val sy2 = (slice.srcY + dh).coerceAtMost(img.height)
+            if (sy2 <= slice.srcY) continue
+            g.drawImage(
+                img,
+                dx1,
+                dy1,
+                dx1 + slice.srcWidth,
+                dy1 + (sy2 - slice.srcY),
+                0,
+                slice.srcY,
+                slice.srcWidth,
+                sy2,
+                null,
+            )
+        }
+    }
+
+    private fun curlyYAt(x: Int, highY: Int, lowY: Int): Double {
+        val phase = ((x % 6) + 6) % 6
+        return if (phase <= 3) {
+            highY + (lowY - highY) * (phase / 3.0)
+        } else {
+            lowY - (lowY - highY) * ((phase - 3) / 3.0)
         }
     }
 

@@ -1,8 +1,8 @@
 package app.termora.highlight
 
 import app.termora.DynamicColor
-import app.termora.terminal.ColorPalette
-import app.termora.terminal.TerminalColor
+import app.termora.terminal.color.ColorPalette
+import app.termora.terminal.color.TerminalColor
 import com.formdev.flatlaf.ui.FlatLineBorder
 import com.formdev.flatlaf.ui.FlatUIUtils
 import java.awt.Color

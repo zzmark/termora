@@ -1,13 +1,12 @@
 package app.termora
 
-
 import app.termora.actions.AnActionEvent
 import app.termora.actions.DataProviders
 import app.termora.actions.MultipleAction
 import app.termora.split.SplitContainerTab
 import app.termora.terminal.Terminal
-import app.termora.terminal.TerminalColor
-import app.termora.terminal.TextStyle
+import app.termora.terminal.color.TerminalColor
+import app.termora.terminal.document.TextStyle
 import app.termora.terminal.panel.FloatingToolbarPanel
 import app.termora.terminal.panel.TerminalDisplay
 import app.termora.terminal.panel.TerminalPaintListener

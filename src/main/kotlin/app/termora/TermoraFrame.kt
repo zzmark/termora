@@ -1,6 +1,5 @@
 package app.termora
 
-
 import app.termora.actions.*
 import app.termora.findeverywhere.FindEverywhereProvider
 import app.termora.findeverywhere.FindEverywhereProviderExtension
@@ -28,7 +27,6 @@ import javax.swing.*
 import javax.swing.SwingUtilities.isEventDispatchThread
 import javax.swing.event.ChangeEvent
 import javax.swing.event.ChangeListener
-
 
 fun assertEventDispatchThread() {
     if (!isEventDispatchThread()) throw WrongThreadException("AWT EventQueue")

@@ -2,9 +2,9 @@ package app.termora.addons.zmodem
 
 import app.termora.FileChooser
 import app.termora.I18n
-import app.termora.terminal.ControlCharacters
-import app.termora.terminal.PtyConnectorDelegate
-import app.termora.terminal.StreamPtyConnector
+import app.termora.terminal.parser.ControlCharacters
+import app.termora.terminal.pty.PtyConnectorDelegate
+import app.termora.terminal.pty.StreamPtyConnector
 import app.termora.terminal.Terminal
 import app.termora.terminal.panel.TerminalPanel
 import com.formdev.flatlaf.util.SystemInfo
@@ -29,7 +29,6 @@ import java.util.function.Supplier
 import javax.swing.JFileChooser
 import javax.swing.SwingUtilities
 import kotlin.math.min
-
 
 /**
  * https://wiki.synchro.net/ref:zmodem

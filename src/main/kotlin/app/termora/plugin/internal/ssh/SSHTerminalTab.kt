@@ -10,7 +10,6 @@ import app.termora.plugin.internal.extension.DynamicExtensionHandler
 import app.termora.keymap.KeyShortcut
 import app.termora.keymap.KeymapManager
 import app.termora.plugin.internal.telnet.TelnetHostOptionsPane
-import app.termora.terminal.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.sync.Mutex
@@ -33,6 +32,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.SwingUtilities
+import app.termora.terminal.DataKey
+import app.termora.terminal.input.KeyEncoderImpl
+import app.termora.terminal.input.TerminalKeyEvent
+import app.termora.terminal.pty.PtyConnector
+import app.termora.terminal.parser.ControlCharacters
 
 internal fun sshServerIdentificationMessage(serverVersion: String?): String {
     return if (serverVersion.isNullOrBlank()) {

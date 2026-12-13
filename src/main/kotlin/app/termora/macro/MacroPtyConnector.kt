@@ -1,8 +1,8 @@
 package app.termora.macro
 
 import app.termora.Actions
-import app.termora.terminal.PtyConnector
-import app.termora.terminal.PtyConnectorDelegate
+import app.termora.terminal.pty.PtyConnector
+import app.termora.terminal.pty.PtyConnectorDelegate
 import org.jdesktop.swingx.action.ActionManager
 
 class MacroPtyConnector(private val connector: PtyConnector) : PtyConnectorDelegate(connector) {

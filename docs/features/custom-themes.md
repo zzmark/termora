@@ -33,11 +33,11 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `src/main/kotlin/app/termora/terminal/DatabaseColorTheme.kt` | `CustomTheme` 模型、24 项颜色键映射与明暗默认色表 |
+| `src/main/kotlin/app/termora/terminal/color/DatabaseColorTheme.kt` | `CustomTheme` 模型、24 项颜色键映射与明暗默认色表 |
 | `src/main/kotlin/app/termora/database/DatabaseManager.kt` | `DatabaseManager.Theme`（`Setting.Theme` 持久化、复制/重命名/删除/重置） |
 | `src/main/kotlin/app/termora/Laf.kt` / `ThemeManager.kt` | `DatabaseLightLaf`、`DatabaseDarkLaf` 与动态主题注册/热重载 |
 | `src/main/kotlin/app/termora/SettingsOptionsPane.kt` | `ThemeColorOption` 配色面板及与 `AppearanceOption` 联动刷新 |
 
 ```powershell
-.\gradlew.bat :test --tests app.termora.terminal.DatabaseColorThemeTest
+.\gradlew.bat :test --tests app.termora.terminal.color.DatabaseColorThemeTest
 ```

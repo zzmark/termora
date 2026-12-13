@@ -1,0 +1,235 @@
+package app.termora.terminal.parser
+
+import org.slf4j.LoggerFactory
+import kotlin.math.max
+import app.termora.terminal.Terminal
+import app.termora.terminal.DataKey
+import app.termora.terminal.input.TerminalMouseButton
+import app.termora.terminal.model.CursorMove
+import app.termora.terminal.model.isAlternateScreenBuffer
+import app.termora.terminal.model.getScrollingRegion
+import app.termora.terminal.model.getHorizontalMargin
+
+internal class TerminalStreamProcessor(private val terminal: Terminal, reader: TerminalReader) {
+    private var state: ProcessorState = TerminalState.READY
+    private val document get() = terminal.getDocument()
+    private val cursorModel get() = terminal.getCursorModel()
+    private val terminalModel get() = terminal.getTerminalModel()
+
+    companion object {
+        private val log = LoggerFactory.getLogger(TerminalStreamProcessor::class.java)
+    }
+
+    val processors = mutableMapOf<ProcessorState, Processor>(
+        TerminalState.EscapeSequence to EscapeSequenceProcessor(terminal, reader),
+        TerminalState.CSI to ControlSequenceIntroducerProcessor(terminal, reader),
+        TerminalState.OSC to OperatingSystemCommandProcessor(terminal, reader),
+        TerminalState.ESC_LPAREN to EscapeDesignateCharacterSetProcessor(terminal, reader),
+        TerminalState.DCS to DeviceControlStringProcessor(terminal, reader),
+        TerminalState.IGNORE_STRING to IgnoreStringProcessor(),
+        TerminalState.Text to TextProcessor(terminal, reader),
+    )
+
+    fun process(ch: Char) {
+        if (log.isTraceEnabled) {
+            val position = cursorModel.getPosition()
+            log.trace("process [${printChar(ch)}]  , state: $state , position: $position")
+        }
+
+
+        val processor = processors[state]
+        if (processor != null) {
+            state = processor.process(ch)
+            return
+        }
+
+
+        state = when (ch) {
+            ControlCharacters.ESC -> TerminalState.EscapeSequence
+            ControlCharacters.BEL -> {
+                terminal.getTerminalModel().bell()
+                TerminalState.READY
+            }
+
+            ControlCharacters.CR -> {
+                cursorModel.move(CursorMove.RowHome)
+                TerminalState.READY
+            }
+
+            ControlCharacters.TAB -> {
+                val cols = terminalModel.getCols()
+                val margin = terminalModel.getHorizontalMargin()
+                val position = cursorModel.getPosition()
+                val rightLimit = if (position.x <= margin.right) margin.right else cols
+                // Next tab + 1，如果当前 x = 11，那么下一个就是 16，因为在 TerminalLineBuffer#writeTerminalLineChar 的时候会 - 1 会导致错乱一位
+                val nextTab = terminal.getTabulator().nextTab(position.x - 1) + 1
+                val length = if (terminalModel.isAlternateScreenBuffer()) {
+                    document.getCurrentTerminalLineBuffer()
+                        .getLineAt(position.y - 1).getText().length
+                } else {
+                    document.getCurrentTerminalLineBuffer()
+                        .getScreenLineAt(position.y - 1)
+                        .getText().length
+                }
+
+                val x = max(position.x - 1, length)
+                val targetCol = if (x < nextTab) {
+                    (position.x - 1) + (nextTab - x)
+                } else {
+                    nextTab
+                }
+                cursorModel.move(row = position.y, col = targetCol.coerceAtMost(rightLimit))
+                TerminalState.READY
+            }
+
+            ControlCharacters.LF,
+            ControlCharacters.VT,
+            ControlCharacters.FF -> {
+                terminal.getDocument().newline()
+                TerminalState.READY
+            }
+
+            ControlCharacters.BS -> {
+                val lineBuffer = document.getCurrentTerminalLineBuffer()
+                val reverseWrap = terminalModel.getData(DataKey.ReverseWraparoundMode, false)
+                val pos = cursorModel.getPosition()
+                if (reverseWrap && lineBuffer.pendingWrap) {
+                    lineBuffer.pendingWrap = false
+                } else if (reverseWrap && pos.x == 1 && pos.y > 1 && lineBuffer.getScreenLineAt(pos.y - 2).wrapped) {
+                    cursorModel.move(row = pos.y - 1, col = terminalModel.getCols())
+                } else {
+                    cursorModel.move(CursorMove.Left)
+                }
+                TerminalState.READY
+            }
+
+            ControlCharacters.SI -> {
+                terminalModel.getData(DataKey.GraphicCharacterSet).use(Graphic.G0)
+                if (log.isDebugEnabled) {
+                    log.debug("Use Graphic.G0")
+                }
+                TerminalState.READY
+            }
+
+            ControlCharacters.SO -> {
+                terminalModel.getData(DataKey.GraphicCharacterSet).use(Graphic.G1)
+                if (log.isDebugEnabled) {
+                    log.debug("Use Graphic.G1")
+                }
+                TerminalState.READY
+            }
+
+            ControlCharacters.IND -> {
+                val doc = terminal.getDocument()
+                doc.getCurrentTerminalLineBuffer().pendingWrap = false
+                val pos = cursorModel.getPosition()
+                if (pos.y == terminalModel.getScrollingRegion().bottom) {
+                    doc.newline()
+                } else {
+                    cursorModel.move(CursorMove.Down)
+                }
+                TerminalState.READY
+            }
+
+            ControlCharacters.NEL -> {
+                val doc = terminal.getDocument()
+                doc.getCurrentTerminalLineBuffer().pendingWrap = false
+                doc.newline()
+                cursorModel.move(CursorMove.RowHome)
+                TerminalState.READY
+            }
+
+            ControlCharacters.HTS -> {
+                val x = cursorModel.getPosition().x
+                terminal.getTabulator().setTabStop(x - 1)
+                TerminalState.READY
+            }
+
+            ControlCharacters.RI -> {
+                val doc = terminal.getDocument()
+                doc.getCurrentTerminalLineBuffer().pendingWrap = false
+                val pos = cursorModel.getPosition()
+                if (pos.y == terminalModel.getScrollingRegion().top) {
+                    doc.scroll(TerminalMouseButton.ScrollUp)
+                } else {
+                    cursorModel.move(CursorMove.Up)
+                }
+                TerminalState.READY
+            }
+
+            ControlCharacters.SS2 -> {
+                terminalModel.getData(DataKey.GraphicCharacterSet).useOnce(Graphic.G2)
+                TerminalState.READY
+            }
+
+            ControlCharacters.SS3 -> {
+                terminalModel.getData(DataKey.GraphicCharacterSet).useOnce(Graphic.G3)
+                TerminalState.READY
+            }
+
+            ControlCharacters.DCS -> TerminalState.DCS
+            ControlCharacters.CSI -> TerminalState.CSI
+            ControlCharacters.ST -> TerminalState.READY
+            ControlCharacters.OSC -> TerminalState.OSC
+            ControlCharacters.SOS,
+            ControlCharacters.PM,
+            ControlCharacters.APC -> TerminalState.IGNORE_STRING
+
+            else -> {
+                if (ch.code in 0x80..0x9F) {
+                    TerminalState.READY
+                } else {
+                    processors.getValue(TerminalState.Text).process(ch)
+                }
+            }
+        }
+
+//        log.info("{}", terminal.getDocument().getText())
+
+
+    }
+
+
+}
+
+private fun printChar(ch: Char): String {
+    when (ch) {
+        ControlCharacters.ESC -> {
+            return "ESC"
+        }
+
+        ControlCharacters.BEL -> {
+            return "BEL"
+        }
+
+        '\u0000' -> {
+            return "\\u0000"
+        }
+
+        ControlCharacters.CR -> {
+            return "\\r"
+        }
+
+        ControlCharacters.LF -> {
+            return "\\n"
+        }
+
+        ControlCharacters.BS -> {
+            return "\\b"
+        }
+
+        ControlCharacters.SP -> {
+            return "SPACE"
+        }
+
+        '\uFE0F' -> {
+            return "\\uFE0F"
+        }
+
+        ControlCharacters.TAB -> {
+            return "\\t"
+        }
+
+        else -> return ch.toString()
+    }
+}

@@ -3,9 +3,9 @@ package app.termora.keymgr
 import app.termora.*
 import app.termora.keyboardinteractive.TerminalUserInteraction
 import app.termora.plugin.internal.ssh.SshClients
-import app.termora.terminal.ControlCharacters
+import app.termora.terminal.parser.ControlCharacters
 import app.termora.terminal.DataKey
-import app.termora.terminal.PtyConnectorDelegate
+import app.termora.terminal.pty.PtyConnectorDelegate
 import kotlinx.coroutines.*
 import kotlinx.coroutines.swing.Swing
 import org.apache.commons.io.IOUtils

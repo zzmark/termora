@@ -1,7 +1,7 @@
 package app.termora.plugin.internal.wsl
 
 import app.termora.*
-import app.termora.terminal.PtyConnector
+import app.termora.terminal.pty.PtyConnector
 import org.apache.commons.io.Charsets
 import org.apache.commons.io.FileUtils
 import org.apache.commons.lang3.StringUtils

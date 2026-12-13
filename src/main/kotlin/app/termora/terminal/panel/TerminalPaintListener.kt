@@ -4,7 +4,6 @@ import app.termora.terminal.Terminal
 import java.awt.Graphics
 import java.util.*
 
-
 /**
  * 渲染事件
  */

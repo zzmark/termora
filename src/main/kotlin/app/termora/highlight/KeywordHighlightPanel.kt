@@ -3,7 +3,7 @@ package app.termora.highlight
 import app.termora.*
 import app.termora.Application.ohMyJson
 import app.termora.account.AccountOwner
-import app.termora.terminal.TerminalColor
+import app.termora.terminal.color.TerminalColor
 import com.formdev.flatlaf.extras.components.FlatPopupMenu
 import com.formdev.flatlaf.extras.components.FlatTabbedPane
 import com.formdev.flatlaf.extras.components.FlatTable

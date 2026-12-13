@@ -32,7 +32,7 @@ import app.termora.protocol.GenericProtocolProvider
 import app.termora.protocol.ProtocolProvider
 import app.termora.protocol.ProtocolProviderExtension
 import app.termora.terminal.DataKey
-import app.termora.terminal.PtyConnector
+import app.termora.terminal.pty.PtyConnector
 import app.termora.terminal.VisualTerminal
 import app.termora.terminal.panel.TerminalWriter
 import app.termora.tlog.LogViewerTerminalTab

@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.*
 import javax.swing.table.DefaultTableCellRenderer
 import javax.swing.table.DefaultTableModel
+import app.termora.terminal.Position
 
 internal class ConnectionInfoVisualWindow(tab: SSHTerminalTab, visualWindowManager: VisualWindowManager) :
     SSHVisualWindow(tab, "ConnectionInformation", visualWindowManager) {

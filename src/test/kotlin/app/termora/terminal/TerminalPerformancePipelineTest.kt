@@ -12,8 +12,10 @@ import app.termora.terminal.panel.TerminalBlink
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.awt.DisplayMode
+import java.lang.management.ManagementFactory
 import javax.swing.JPanel
 import kotlin.system.measureTimeMillis
 import kotlin.test.assertEquals
@@ -21,6 +23,16 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import app.termora.terminal.document.DocumentImpl
+import app.termora.terminal.document.TerminalLine
+import app.termora.terminal.document.CharBuffer
+import app.termora.terminal.document.TextStyle
+import app.termora.terminal.model.DataListener
+import app.termora.terminal.model.TerminalModel
+import app.termora.terminal.model.TerminalModelImpl
+import app.termora.terminal.model.ScrollingModel
+import app.termora.terminal.parser.TerminalReader
+import app.termora.terminal.document.Null
 
 class TerminalPerformancePipelineTest {
 
@@ -459,5 +471,39 @@ class TerminalPerformancePipelineTest {
         }
         println("Parsed 10,000 colored lines in ${ms}ms")
         assertTrue(terminal.getDocument().getLineCount() > 0)
+    }
+
+    @Test
+    @DisplayName("单次写入 128 KiB 无换行长行不发生平方级临时内存分配")
+    fun testLongUnwrappedLineWriteAvoidsQuadraticAllocation() {
+        val terminal = VisualTerminal()
+        terminal.getTerminalModel().resize(40, 80)
+
+        // 预热延迟初始化组件
+        terminal.write("A".repeat(2048))
+        terminal.getDocument().eraseInDisplay(2)
+        terminal.getDocument().eraseInDisplay(3)
+        terminal.getCursorModel().move(1, 1)
+
+        val payload = "B".repeat(128 * 1024)
+        val threadBean = ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
+        val tid = Thread.currentThread().threadId()
+        val beforeBytes = threadBean?.getThreadAllocatedBytes(tid) ?: -1L
+
+        terminal.write(payload)
+
+        val afterBytes = threadBean?.getThreadAllocatedBytes(tid) ?: -1L
+        val doc = terminal.getDocument()
+        assertEquals(1639, doc.getLineCount())
+        assertEquals("B".repeat(80), doc.getLine(1).getText())
+        assertEquals("B".repeat(32), doc.getLine(1639).getText())
+        assertEquals(Position(x = 33, y = 40), terminal.getCursorModel().getPosition())
+        if (beforeBytes >= 0 && afterBytes >= beforeBytes) {
+            val allocated = afterBytes - beforeBytes
+            assertTrue(
+                allocated < 32L * 1024L * 1024L,
+                "Expected linear allocation < 32 MiB for 128 KiB write, actual=${allocated / (1024 * 1024)} MiB"
+            )
+        }
     }
 }

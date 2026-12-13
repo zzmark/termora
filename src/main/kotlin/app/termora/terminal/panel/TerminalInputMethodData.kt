@@ -1,7 +1,7 @@
 package app.termora.terminal.panel
 
-import app.termora.terminal.CharBuffer
-import app.termora.terminal.TextStyle
+import app.termora.terminal.document.CharBuffer
+import app.termora.terminal.document.TextStyle
 
 data class TerminalInputMethodData(
      val chars: CharBuffer,

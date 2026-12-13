@@ -2,7 +2,7 @@ package app.termora.terminal.panel
 
 import app.termora.swingCoroutineScope
 import app.termora.terminal.Terminal
-import app.termora.terminal.TerminalColor
+import app.termora.terminal.color.TerminalColor
 import com.formdev.flatlaf.ui.FlatScrollBarUI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

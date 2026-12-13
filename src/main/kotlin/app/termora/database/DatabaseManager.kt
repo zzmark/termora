@@ -15,10 +15,10 @@ import app.termora.plugin.internal.extension.DynamicExtensionHandler
 import app.termora.plugin.internal.ssh.SshAlgorithmCategory
 import app.termora.plugin.internal.ssh.SshAlgorithms
 import app.termora.snippet.SnippetManager
-import app.termora.terminal.CursorStyle
-import app.termora.terminal.CustomTheme
-import app.termora.terminal.DatabaseColorTheme
-import app.termora.terminal.TerminalColor
+import app.termora.terminal.model.CursorStyle
+import app.termora.terminal.color.CustomTheme
+import app.termora.terminal.color.DatabaseColorTheme
+import app.termora.terminal.color.TerminalColor
 import com.formdev.flatlaf.util.SystemInfo
 import org.apache.commons.io.FileUtils
 import org.apache.commons.lang3.StringUtils

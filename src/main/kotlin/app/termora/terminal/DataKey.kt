@@ -2,7 +2,12 @@ package app.termora.terminal
 
 import app.termora.plugin.internal.AltKeyModifier
 import kotlin.reflect.KClass
-
+import app.termora.terminal.input.KittyKeyboardState
+import app.termora.terminal.model.TerminalSize
+import app.termora.terminal.model.CursorStore
+import app.termora.terminal.model.TerminalProgress
+import app.termora.terminal.model.SemanticPromptMark
+import app.termora.terminal.model.SemanticPromptTracker
 
 /**
  * https://invisible-island.net/xterm/ctlseqs/ctlseqs.html
@@ -16,7 +21,7 @@ class DataKey<T : Any>(val clazz: KClass<T>) {
          * Designate G2 Character Set
          * Designate G3 Character Set
          */
-        val GraphicCharacterSet = DataKey(app.termora.terminal.GraphicCharacterSet::class)
+        val GraphicCharacterSet = DataKey(app.termora.terminal.parser.GraphicCharacterSet::class)
 
         /**
          * Save Cursor (DECSC), VT100.
@@ -28,7 +33,7 @@ class DataKey<T : Any>(val clazz: KClass<T>) {
         /**
          * Current Text Style
          */
-        val TextStyle = DataKey(app.termora.terminal.TextStyle::class)
+        val TextStyle = DataKey(app.termora.terminal.document.TextStyle::class)
 
         /**
          * Application Cursor Keys (DECCKM)
@@ -83,6 +88,16 @@ class DataKey<T : Any>(val clazz: KClass<T>) {
          * https://iterm2.com/documentation-escape-codes.html
          */
         val CurrentDir = DataKey(String::class)
+
+        /**
+         * DEC 私有模式 80：Sixel Display Mode（关闭 Sixel 滚屏，置位时从左上角开始且不越界滚动）
+         */
+        val SixelDisplayMode = DataKey(Boolean::class)
+
+        /**
+         * 私有模式 8452：Sixel 绘制结束后光标停在图像右侧而非下一行行首
+         */
+        val SixelScrollingLeavesCursorToRight = DataKey(Boolean::class)
 
         /**
          * true: alternate keypad.
@@ -142,7 +157,17 @@ class DataKey<T : Any>(val clazz: KClass<T>) {
         /**
          * Set Scrolling Region [top;bottom] (default = full size of window) (DECSTBM)
          */
-        val ScrollingRegion = DataKey(app.termora.terminal.ScrollingRegion::class)
+        val ScrollingRegion = DataKey(app.termora.terminal.model.ScrollingRegion::class)
+
+        /**
+         * DEC 私有模式 69：左右边距模式 (DECLRMM)
+         */
+        val LeftRightMarginMode = DataKey(Boolean::class)
+
+        /**
+         * 左右水平边距 (DECSLRM, 1-based)
+         */
+        val HorizontalMargin = DataKey(app.termora.terminal.model.HorizontalMargin::class)
 
         /**
          * Smooth (Slow) Scroll (DECSCLM)
@@ -179,7 +204,7 @@ class DataKey<T : Any>(val clazz: KClass<T>) {
         /**
          * Mouse mode
          */
-        val MouseMode = DataKey(app.termora.terminal.MouseMode::class)
+        val MouseMode = DataKey(app.termora.terminal.input.MouseMode::class)
 
         /**
          * Ps = 1 0 1 5  ⇒  Enable urxvt Mouse Mode.
@@ -187,9 +212,14 @@ class DataKey<T : Any>(val clazz: KClass<T>) {
         val urxvtMouseMode = DataKey(Boolean::class)
 
         /**
+         * Ps = 1 0 0 7  ⇒  Enable Alternate Scroll Mode.
+         */
+        val AlternateScrollMode = DataKey(Boolean::class)
+
+        /**
          * CSI Ps SP q Set cursor style (DECSCUSR), VT520.
          */
-        val CursorStyle = DataKey(app.termora.terminal.CursorStyle::class)
+        val CursorStyle = DataKey(app.termora.terminal.model.CursorStyle::class)
 
         /**
          * TerminalWriter
@@ -200,7 +230,70 @@ class DataKey<T : Any>(val clazz: KClass<T>) {
          * [app.termora.plugin.internal.AltKeyModifier]
          */
         val AltModifier = DataKey(AltKeyModifier::class)
+
+        /**
+         * 显式下划线颜色（SGR 58/59），-1 表示跟随前景色
+         */
+        val UnderlineColor = DataKey(Int::class)
+
+        /**
+         * 当前激活的 OSC 8 超链接 URI，空字符串表示无激活链接
+         */
+        val Hyperlink = DataKey(String::class)
+
+        /**
+         * DEC 私有模式 2026：同步输出开关
+         */
+        val SynchronizedOutput = DataKey(Boolean::class)
+
+        /**
+         * xterm modifyOtherKeys 等级 (0/1/2)
+         */
+        val ModifyOtherKeys = DataKey(Int::class)
+
+        /**
+         * 当前屏幕激活的 Kitty 键盘协议标志位
+         */
+        val KittyKeyboardFlags = DataKey(Int::class)
+
+        /**
+         * Kitty 键盘协议双缓冲区标志位栈
+         */
+        val KittyKeyboardStack = DataKey(KittyKeyboardState::class)
+
+        /**
+         * DECSCUSR 光标样式编号 (1..6)，用于 DECRQSS 应答
+         */
+        val CursorStyleCode = DataKey(Int::class)
+
+        /**
+         * 单元格像素尺寸（rows=高, cols=宽），用于 XTWINOPS 16t/14t
+         */
+        val CellSize = DataKey(TerminalSize::class)
+
+        /**
+         * 是否允许远程终端读取系统剪贴板 (OSC 52 ? 查询)，出于安全默认关闭
+         */
+        val AllowClipboardRead = DataKey(Boolean::class)
+
+        /**
+         * 动态调色板或基础色变更版本号，用于通知 UI 重绘
+         */
+        val PaletteChanged = DataKey(Long::class)
+
+        /**
+         * OSC 9;4 任务进度条状态
+         */
+        val Progress = DataKey(TerminalProgress::class)
+
+        /**
+         * OSC 133 Shell 语义提示符标记历史
+         */
+        val SemanticPrompts = DataKey(SemanticPromptTracker::class)
+
+        /**
+         * 最近一次 OSC 133 Shell 语义提示符标记
+         */
+        val LastSemanticPromptMark = DataKey(SemanticPromptMark::class)
     }
 }
-
-

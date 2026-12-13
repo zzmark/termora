@@ -2,9 +2,9 @@ package app.termora
 
 import app.termora.database.DatabaseManager
 import app.termora.macro.MacroPtyConnector
-import app.termora.terminal.PtyConnector
-import app.termora.terminal.PtyConnectorDelegate
-import app.termora.terminal.PtyProcessConnector
+import app.termora.terminal.pty.PtyConnector
+import app.termora.terminal.pty.PtyConnectorDelegate
+import app.termora.terminal.pty.PtyProcessConnector
 import com.pty4j.PtyProcessBuilder
 import org.apache.commons.lang3.StringUtils
 import org.apache.commons.lang3.SystemUtils
@@ -22,6 +22,18 @@ class PtyConnectorFactory : Disposable {
         fun getInstance(): PtyConnectorFactory {
             return ApplicationScope.forApplicationScope()
                 .getOrCreate(PtyConnectorFactory::class) { PtyConnectorFactory() }
+        }
+
+        internal fun buildPtyEnvironment(
+            baseEnv: Map<String, String> = System.getenv(),
+            customEnv: Map<String, String> = emptyMap(),
+        ): MutableMap<String, String> {
+            val envs = mutableMapOf<String, String>()
+            envs.putAll(baseEnv)
+            envs["TERM"] = "xterm-256color"
+            envs["COLORTERM"] = "truecolor"
+            envs.putAll(customEnv)
+            return envs
         }
     }
 
@@ -51,10 +63,7 @@ class PtyConnectorFactory : Disposable {
         directory: String = SystemUtils.USER_HOME,
         charset: Charset = StandardCharsets.UTF_8,
     ): PtyConnector {
-        val envs = mutableMapOf<String, String>()
-        envs.putAll(System.getenv())
-        envs["TERM"] = "xterm-256color"
-        envs.putAll(env)
+        val envs = buildPtyEnvironment(customEnv = env)
 
         if (SystemUtils.IS_OS_UNIX) {
             if (!envs.containsKey("LANG")) {

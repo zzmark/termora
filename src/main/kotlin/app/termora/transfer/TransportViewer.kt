@@ -15,7 +15,6 @@ import java.nio.file.Path
 import javax.swing.*
 import kotlin.time.Duration.Companion.milliseconds
 
-
 internal class TransportViewer : JPanel(BorderLayout()), DataProvider, Disposable {
     companion object {
         val MyTransferManager = DataKey(TransferManager::class)

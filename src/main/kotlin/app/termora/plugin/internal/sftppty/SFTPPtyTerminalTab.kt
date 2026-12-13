@@ -6,7 +6,6 @@ import app.termora.keymgr.KeyManager
 import app.termora.keymgr.OhKeyPairKeyPairProvider
 import app.termora.plugin.internal.ssh.SshAlgorithms
 import app.termora.plugin.internal.ssh.SshClients
-import app.termora.terminal.*
 import com.formdev.flatlaf.util.SystemInfo
 import org.apache.commons.io.Charsets
 import org.apache.commons.io.FileUtils
@@ -24,6 +23,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.Icon
 import javax.swing.SwingUtilities
+import app.termora.terminal.VisualTerminal
+import app.termora.terminal.DataKey
+import app.termora.terminal.input.TerminalKeyEvent
+import app.termora.terminal.model.DataListener
+import app.termora.terminal.pty.PtyConnector
 
 class SFTPPtyTerminalTab(windowScope: WindowScope, host: Host) : PtyHostTerminalTab(windowScope, host) {
     private val keyManager by lazy { KeyManager.Companion.getInstance() }

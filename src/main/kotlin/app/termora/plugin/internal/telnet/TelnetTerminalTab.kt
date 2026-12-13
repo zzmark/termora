@@ -1,16 +1,15 @@
 package app.termora.plugin.internal.telnet
 
 import app.termora.*
-import app.termora.terminal.ControlCharacters
-import app.termora.terminal.KeyEncoderImpl
-import app.termora.terminal.PtyConnector
-import app.termora.terminal.TerminalKeyEvent
+import app.termora.terminal.parser.ControlCharacters
+import app.termora.terminal.input.KeyEncoderImpl
+import app.termora.terminal.pty.PtyConnector
+import app.termora.terminal.input.TerminalKeyEvent
 import org.apache.commons.net.telnet.*
 import java.awt.event.KeyEvent
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.nio.charset.Charset
-
 
 class TelnetTerminalTab(
     windowScope: WindowScope, host: Host,

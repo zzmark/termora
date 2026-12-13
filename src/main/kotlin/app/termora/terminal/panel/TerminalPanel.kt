@@ -6,7 +6,6 @@ import app.termora.actions.DataProviderSupport
 import app.termora.actions.DataProviders
 import app.termora.database.DatabaseManager
 import app.termora.plugin.internal.ssh.SSHTerminalTab
-import app.termora.terminal.*
 import app.termora.terminal.panel.vw.*
 import com.formdev.flatlaf.FlatClientProperties
 import com.formdev.flatlaf.util.SystemInfo
@@ -33,7 +32,29 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-
+import app.termora.terminal.Terminal
+import app.termora.terminal.DataKey
+import app.termora.terminal.Position
+import app.termora.terminal.color.TerminalColor
+import app.termora.terminal.document.CharBuffer
+import app.termora.terminal.document.TextStyle
+import app.termora.terminal.document.mk_wcwidth
+import app.termora.terminal.input.MouseMode
+import app.termora.terminal.model.DataListener
+import app.termora.terminal.model.TerminalSize
+import app.termora.terminal.model.ScrollingModel
+import app.termora.terminal.panel.action.TerminalPredicateAction
+import app.termora.terminal.panel.action.TerminalWindowsCopyAction
+import app.termora.terminal.panel.action.TerminalWindowsPasteAction
+import app.termora.terminal.panel.adapter.TerminalPanelComponentAdapter
+import app.termora.terminal.panel.adapter.TerminalPanelKeyAdapter
+import app.termora.terminal.panel.adapter.TerminalPanelMouseFloatingToolBarAdapter
+import app.termora.terminal.panel.adapter.TerminalPanelMouseHyperlinkAdapter
+import app.termora.terminal.panel.adapter.TerminalPanelMouseSelectionAdapter
+import app.termora.terminal.panel.adapter.TerminalPanelMouseTrackingAdapter
+import app.termora.terminal.panel.adapter.TerminalPanelRepaintListener
+import app.termora.terminal.document.SoftHyphen
+import app.termora.terminal.parser.ControlCharacters
 
 class TerminalPanel @JvmOverloads constructor(
     val tab: TerminalTab?,
@@ -175,11 +196,25 @@ class TerminalPanel @JvmOverloads constructor(
                 terminal.getTerminalModel().setData(Focused, false)
                 repaintImmediate()
                 hidePreview()
+                if (terminal.getTerminalModel().getData(DataKey.SendFocusInFocusOutEvents, false)) {
+                    writer.write(
+                        TerminalWriter.WriteRequest.fromBytes(
+                            "${ControlCharacters.ESC}[O".toByteArray(writer.getCharset())
+                        )
+                    )
+                }
             }
 
             override fun focusGained(e: FocusEvent) {
                 terminal.getTerminalModel().setData(Focused, true)
                 repaintImmediate()
+                if (terminal.getTerminalModel().getData(DataKey.SendFocusInFocusOutEvents, false)) {
+                    writer.write(
+                        TerminalWriter.WriteRequest.fromBytes(
+                            "${ControlCharacters.ESC}[I".toByteArray(writer.getCharset())
+                        )
+                    )
+                }
             }
         })
         if (fitTerminalToPanel) {
@@ -199,6 +234,7 @@ class TerminalPanel @JvmOverloads constructor(
         // 鼠标跟踪
         val trackingAdapter = TerminalPanelMouseTrackingAdapter(this, terminal, writer)
         this.addMouseListener(trackingAdapter)
+        this.addMouseMotionListener(trackingAdapter)
         this.addMouseWheelListener(trackingAdapter)
 
         // 悬浮工具栏
@@ -209,6 +245,12 @@ class TerminalPanel @JvmOverloads constructor(
         // 滚动相关
         this.addMouseWheelListener(object : MouseWheelListener {
             override fun mouseWheelMoved(e: MouseWheelEvent) {
+                val mouseMode = terminal.getTerminalModel()
+                    .getData(DataKey.MouseMode, MouseMode.MOUSE_REPORTING_NONE)
+                if (mouseMode != MouseMode.MOUSE_REPORTING_NONE && !e.isShiftDown) {
+                    return
+                }
+
                 if (terminal.getScrollingModel().canVerticalScroll().not()) {
                     return
                 }
@@ -228,7 +270,9 @@ class TerminalPanel @JvmOverloads constructor(
         })
 
         // 监听数据变动然后动态渲染
-        terminal.getTerminalModel().addDataListener(TerminalPanelRepaintListener(this))
+        val repaintListener = TerminalPanelRepaintListener(this)
+        Disposer.register(this, repaintListener)
+        terminal.getTerminalModel().addDataListener(repaintListener)
         terminal.getTerminalModel().addDataListener(object : DataListener {
             override fun onChanged(key: DataKey<*>, data: Any) {
                 if (key == ScrollingModel.Scroll) {
@@ -299,6 +343,13 @@ class TerminalPanel @JvmOverloads constructor(
      */
     fun pointToPosition(point: Point): Position {
         return terminalDisplay.pointToPosition(Point(point.x - padding.left, point.y - padding.top))
+    }
+
+    /**
+     * XY像素点转视口 1-based 网格坐标
+     */
+    fun pointToViewportPosition(point: Point): Position {
+        return terminalDisplay.pointToViewportPosition(Point(point.x - padding.left, point.y - padding.top))
     }
 
     fun repaintImmediate() {

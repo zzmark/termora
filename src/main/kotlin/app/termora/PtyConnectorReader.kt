@@ -1,6 +1,6 @@
 package app.termora
 
-import app.termora.terminal.PtyConnector
+import app.termora.terminal.pty.PtyConnector
 import app.termora.terminal.Terminal
 import app.termora.tlog.TerminalLoggerDataListener
 import kotlinx.coroutines.CancellationException

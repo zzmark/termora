@@ -3,7 +3,7 @@ package app.termora
 import app.termora.database.DatabaseManager
 import app.termora.plugin.Extension
 import app.termora.plugin.ExtensionManager
-import app.termora.terminal.CustomTheme
+import app.termora.terminal.color.CustomTheme
 import com.formdev.flatlaf.FlatLaf
 import com.formdev.flatlaf.extras.FlatAnimatedLafChange
 import com.jthemedetecor.OsThemeDetector

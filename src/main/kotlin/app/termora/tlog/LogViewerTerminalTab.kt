@@ -1,7 +1,7 @@
 package app.termora.tlog
 
 import app.termora.*
-import app.termora.terminal.PtyConnector
+import app.termora.terminal.pty.PtyConnector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File

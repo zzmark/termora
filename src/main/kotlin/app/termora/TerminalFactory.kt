@@ -2,12 +2,22 @@ package app.termora
 
 import app.termora.actions.TerminalFocusModeAction
 import app.termora.database.DatabaseManager
-import app.termora.terminal.*
 import app.termora.terminal.panel.TerminalPanel
 import app.termora.tlog.TerminalLoggerDataListener
 import java.awt.Color
 import javax.swing.UIManager
 import kotlin.reflect.cast
+import app.termora.terminal.Terminal
+import app.termora.terminal.VisualTerminal
+import app.termora.terminal.DataKey
+import app.termora.terminal.TerminalListener
+import app.termora.terminal.color.TerminalColor
+import app.termora.terminal.color.ColorPalette
+import app.termora.terminal.color.ColorTheme
+import app.termora.terminal.color.DefaultColorTheme
+import app.termora.terminal.color.ColorPaletteImpl
+import app.termora.terminal.model.TerminalModel
+import app.termora.terminal.model.TerminalModelImpl
 
 class TerminalFactory private constructor() : Disposable {
     private val terminals = mutableListOf<Terminal>()

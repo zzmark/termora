@@ -1,9 +1,13 @@
 package app.termora.tlog
 
 import app.termora.TerminalFactory
-import app.termora.terminal.*
 import app.termora.terminal.panel.TerminalPanel
 import org.slf4j.LoggerFactory
+import app.termora.terminal.Terminal
+import app.termora.terminal.DataKey
+import app.termora.terminal.document.Document
+import app.termora.terminal.document.DocumentImpl
+import app.termora.terminal.model.TerminalModel
 
 class LogViewerTerminal : TerminalFactory.MyVisualTerminal() {
     companion object {

@@ -2,7 +2,6 @@ package app.termora.terminal.panel
 
 import app.termora.DynamicColor
 import app.termora.Icons
-import app.termora.terminal.*
 import com.formdev.flatlaf.extras.components.FlatTextField
 import com.formdev.flatlaf.extras.components.FlatToolBar
 import java.awt.BorderLayout
@@ -14,6 +13,14 @@ import java.awt.event.KeyEvent
 import javax.swing.*
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
+import app.termora.terminal.Terminal
+import app.termora.terminal.DataKey
+import app.termora.terminal.model.DataListener
+import app.termora.terminal.model.TerminalModel
+import app.termora.terminal.model.HighlighterRange
+import app.termora.terminal.model.Highlighter
+import app.termora.terminal.model.FindHighlighter
+import app.termora.terminal.model.FindKind
 
 /**
  * 搜索面板

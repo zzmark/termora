@@ -1,6 +1,6 @@
 package app.termora.tlog
 
-import app.termora.terminal.TerminalSize
+import app.termora.terminal.model.TerminalSize
 import kotlinx.serialization.json.*
 import java.io.BufferedReader
 import java.time.Instant

@@ -1,5 +1,15 @@
 package app.termora.terminal
 
+import app.termora.terminal.document.Document
+import app.termora.terminal.input.KeyEncoder
+import app.termora.terminal.model.TerminalModel
+import app.termora.terminal.model.CursorModel
+import app.termora.terminal.model.ScrollingModel
+import app.termora.terminal.model.SelectionModel
+import app.termora.terminal.model.MarkupModel
+import app.termora.terminal.model.FindModel
+import app.termora.terminal.model.Tabulator
+
 /**
  * ALL METHODS ARE NOT THREAD SAFE
  *
@@ -77,5 +87,12 @@ interface Terminal {
      */
     fun removeTerminalListener(listener: TerminalListener)
 
+}
+
+/** 本地清屏操作同时清空回滚区并复位光标。远端 CSI 3 J 只清空回滚区。 */
+internal fun Terminal.clearScreenAndHistory() {
+    getDocument().eraseInDisplay(2)
+    getDocument().eraseInDisplay(3)
+    getCursorModel().move(1, 1)
 }
 

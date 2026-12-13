@@ -2,7 +2,6 @@ package app.termora
 
 import app.termora.actions.DataProviders
 import app.termora.plugin.internal.AltKeyModifier
-import app.termora.terminal.*
 import app.termora.tlog.TerminalLoggerDataListener
 import kotlinx.coroutines.*
 import kotlinx.coroutines.swing.Swing
@@ -12,6 +11,12 @@ import java.awt.event.KeyEvent
 import javax.swing.JComponent
 import javax.swing.SwingUtilities
 import kotlin.time.Duration.Companion.milliseconds
+import app.termora.terminal.Terminal
+import app.termora.terminal.DataKey
+import app.termora.terminal.input.TerminalKeyEvent
+import app.termora.terminal.pty.PtyConnector
+import app.termora.terminal.pty.PtyConnectorDelegate
+import app.termora.terminal.parser.ControlCharacters
 
 abstract class PtyHostTerminalTab(
     windowScope: WindowScope,

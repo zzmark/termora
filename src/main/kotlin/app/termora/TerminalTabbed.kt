@@ -1,6 +1,5 @@
 package app.termora
 
-
 import app.termora.account.AccountManager
 import app.termora.actions.*
 import app.termora.database.DatabaseChangedExtension

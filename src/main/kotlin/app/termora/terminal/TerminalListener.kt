@@ -1,6 +1,5 @@
 package app.termora.terminal
 
-
 interface TerminalListener {
 
     /**

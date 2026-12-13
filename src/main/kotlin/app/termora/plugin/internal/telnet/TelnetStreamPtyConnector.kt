@@ -1,6 +1,6 @@
 package app.termora.plugin.internal.telnet
 
-import app.termora.terminal.StreamPtyConnector
+import app.termora.terminal.pty.StreamPtyConnector
 import org.apache.commons.io.IOUtils
 import org.apache.commons.net.telnet.TelnetClient
 import org.apache.commons.net.telnet.TelnetOption

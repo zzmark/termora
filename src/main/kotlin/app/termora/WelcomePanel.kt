@@ -1,6 +1,5 @@
 package app.termora
 
-
 import app.termora.actions.*
 import app.termora.database.DatabaseManager
 import app.termora.findeverywhere.FindEverywhereProvider
