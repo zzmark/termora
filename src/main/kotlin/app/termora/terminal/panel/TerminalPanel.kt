@@ -40,6 +40,7 @@ import app.termora.terminal.document.CharBuffer
 import app.termora.terminal.document.TextStyle
 import app.termora.terminal.document.mk_wcwidth
 import app.termora.terminal.input.MouseMode
+import app.termora.terminal.input.reportsMouse
 import app.termora.terminal.model.DataListener
 import app.termora.terminal.model.TerminalSize
 import app.termora.terminal.model.ScrollingModel
@@ -247,7 +248,8 @@ class TerminalPanel @JvmOverloads constructor(
             override fun mouseWheelMoved(e: MouseWheelEvent) {
                 val mouseMode = terminal.getTerminalModel()
                     .getData(DataKey.MouseMode, MouseMode.MOUSE_REPORTING_NONE)
-                if (mouseMode != MouseMode.MOUSE_REPORTING_NONE && !e.isShiftDown) {
+                // 应用跟踪鼠标时滚轮交给跟踪适配器发送；按住 Shift 则绕过跟踪，滚动回滚历史（与 xterm 一致）
+                if (mouseMode.reportsMouse && !e.isShiftDown) {
                     return
                 }
 
@@ -260,7 +262,7 @@ class TerminalPanel @JvmOverloads constructor(
                 }
 
                 val unitsToScroll = e.unitsToScroll
-                if (e.isShiftDown || unitsToScroll == 0 || abs(e.preciseWheelRotation) < 0.01) {
+                if (unitsToScroll == 0 || abs(e.preciseWheelRotation) < 0.01) {
                     return
                 }
                 val value = scrollBar.value + unitsToScroll

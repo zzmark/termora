@@ -31,6 +31,12 @@ class DataKey<T : Any>(val clazz: KClass<T>) {
         val SaveCursor = DataKey(CursorStore::class)
 
         /**
+         * 备用屏幕的 Save Cursor（DECSC）。xterm 为主/备用屏幕分别保存光标，
+         * 避免全屏程序内的 ESC 7 覆盖 ?1049h 保存的主屏幕光标。
+         */
+        val AlternateSaveCursor = DataKey(CursorStore::class)
+
+        /**
          * Current Text Style
          */
         val TextStyle = DataKey(app.termora.terminal.document.TextStyle::class)

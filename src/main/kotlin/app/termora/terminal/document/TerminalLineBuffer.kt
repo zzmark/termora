@@ -190,6 +190,8 @@ class TerminalLineBuffer(
                     } else {
                         line.eraseChars(0, cols, attr)
                     }
+                    // 行尾已被擦除，不再与下一行构成同一逻辑行，否则之后重排/复制会把无关行拼接
+                    line.wrapped = false
                 }
             }
             //  清除从光标位置到行头
@@ -201,6 +203,8 @@ class TerminalLineBuffer(
                         line.eraseChars(0, position.x, c)
                     } else {
                         line.eraseChars(0, cols, c)
+                        // 整行已擦除，不再接续到下一行
+                        line.wrapped = false
                     }
                 }
             }
@@ -571,6 +575,7 @@ class TerminalLineBuffer(
             // 清除整行。光标位置不变
             2 -> {
                 line.eraseChars(0, cols, attr = attr)
+                line.wrapped = false
                 if (log.isDebugEnabled) {
                     log.debug("Erase In Line 2. x:$x , y:$y , cols:$cols")
                 }
@@ -641,6 +646,12 @@ class TerminalLineBuffer(
             return
         }
 
+        // screen 按需增长，光标所在行可能超出当前 screen 长度（新屏幕或刚调整大小）；
+        // 先补齐到区域底部，否则下方 removeFirst 会抛异常并丢失已移出的行
+        while (screen.size < min(bottom, terminalModel.getRows())) {
+            grow(screen)
+        }
+
         val tail = mutableListOf<TerminalLine>()
         for (i in 0 until screen.size - bottom) {
             tail.addFirst(screen.removeLast())
@@ -648,6 +659,7 @@ class TerminalLineBuffer(
 
         val head = mutableListOf<TerminalLine>()
         for (i in 1 until top) {
+            if (screen.isEmpty()) break
             head.addLast(screen.removeFirst())
         }
 
@@ -1052,6 +1064,39 @@ class TerminalLineBuffer(
         private var firstScreenMyLineIdx = 0
         val cursorLineVisible get() = newCursorMyLineIdx in firstScreenMyLineIdx until firstScreenMyLineIdx + newSize.rows
 
+        // OSC 133 语义提示标记记录的是绝对行号，重排会改变行号，需要随之改写
+        private val promptTracker = if (!isAlternateScreenBuffer && terminalModel.hasData(DataKey.SemanticPrompts))
+            terminalModel.getData(DataKey.SemanticPrompts) else null
+        private val promptMarkLines = promptTracker?.getMarks()?.mapTo(HashSet()) { it.line } ?: emptySet()
+
+        /** 原始行号 -> (所在逻辑行的第一条新行索引, 该段在合并行中的偏移, 各切片起点) */
+        private val promptLineMap = HashMap<Int, Triple<Int, Int, IntArray>>()
+        private var rawLineTotal = 0
+
+        private fun recordPromptLines(segmentStarts: List<Pair<Int, Int>>, firstOutIdx: Int, sliceStarts: IntArray) {
+            if (promptMarkLines.isEmpty()) return
+            for ((rawIdx, prefix) in segmentStarts) {
+                if (rawIdx in promptMarkLines) promptLineMap[rawIdx] = Triple(firstOutIdx, prefix, sliceStarts)
+            }
+        }
+
+        private fun remapPromptMarks() {
+            val tracker = promptTracker ?: return
+            if (promptMarkLines.isEmpty()) return
+            tracker.remap { mark ->
+                if (mark.line < 0) return@remap mark
+                if (mark.line >= rawLineTotal) {
+                    // 未参与重排的尾部空行，整体平移
+                    return@remap mark.copy(line = mark.line - rawLineTotal + count)
+                }
+                val (firstOutIdx, prefix, sliceStarts) = promptLineMap[mark.line] ?: return@remap null
+                val merged = prefix + max(0, mark.col - 1)
+                var k = 0
+                while (k + 1 < sliceStarts.size && sliceStarts[k + 1] <= merged) k++
+                mark.copy(line = firstOutIdx + k, col = merged - sliceStarts[k] + 1)
+            }
+        }
+
         private fun addLines(iterator: Iterator<TerminalLine>): MutableList<TerminalLine> {
             val list = myLines
             val segments = mutableListOf<TerminalLine>()
@@ -1059,15 +1104,18 @@ class TerminalLineBuffer(
             val cols = newSize.cols
             var rawLineIdx = 0
 
+            val segmentStarts = mutableListOf<Pair<Int, Int>>()
             while (iterator.hasNext()) {
                 var cursorOffsetInMerged = -1
                 var prefixLen = 0
+                segmentStarts.clear()
                 do {
                     val current = iterator.next()
                     val segLen = current.actualCount()
                     if (rawLineIdx == oldCursorAbsLine) {
                         cursorOffsetInMerged = prefixLen + oldCursorColOffset
                     }
+                    segmentStarts.add(rawLineIdx to prefixLen)
                     prefixLen += segLen
                     segments.add(current)
                     count += segLen
@@ -1087,6 +1135,7 @@ class TerminalLineBuffer(
                         }
                     }
                     val targetIdx = list.size
+                    recordPromptLines(segmentStarts, targetIdx, intArrayOf(0))
                     if (cursorOffsetInMerged >= 0) {
                         newCursorMyLineIdx = targetIdx
                         if (cursorOffsetInMerged >= cols) {
@@ -1104,6 +1153,8 @@ class TerminalLineBuffer(
                         merged.appendFrom(segment, 0, segment.actualCount())
                     }
                     val mergedLen = merged.size()
+                    val firstOutIdx = list.size
+                    val sliceStarts = ArrayList<Int>()
                     var sliceStart = 0
                     while (sliceStart < mergedLen) {
                         var sliceEnd = min(sliceStart + cols, mergedLen)
@@ -1111,6 +1162,7 @@ class TerminalLineBuffer(
                             sliceEnd--
                         }
                         val isLast = sliceEnd >= mergedLen
+                        sliceStarts.add(sliceStart)
                         val sliceLine = merged.slice(sliceStart, sliceEnd).apply { wrapped = !isLast }
                         val targetIdx = list.size
                         if (cursorOffsetInMerged >= 0 &&
@@ -1130,6 +1182,7 @@ class TerminalLineBuffer(
                         list.add(sliceLine)
                         sliceStart = sliceEnd
                     }
+                    recordPromptLines(segmentStarts, firstOutIdx, sliceStarts.toIntArray())
                 }
 
                 count = 0
@@ -1148,6 +1201,7 @@ class TerminalLineBuffer(
 
             // 修改列，处理换行
             resizeCols()
+            remapPromptMarks()
 
             // 修改行，处理可视区域并重新定位光标与 pendingWrap
             resizeRows()
@@ -1189,6 +1243,7 @@ class TerminalLineBuffer(
 
             })
 
+            rawLineTotal = totalCount
             if (lineStartIndex == -1) {
                 lineStartIndex = count
             }

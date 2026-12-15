@@ -673,17 +673,7 @@ class ControlSequenceIntroducerProcessor(terminal: Terminal, reader: TerminalRea
         kittyStack().reset(terminalModel.isAlternateScreenBuffer())
         terminalModel.setData(DataKey.KittyKeyboardFlags, 0)
         terminalModel.setData(DataKey.GraphicCharacterSet, GraphicCharacterSet())
-        terminalModel.setData(
-            DataKey.SaveCursor,
-            CursorStore(
-                position = Position(1, 1),
-                textStyle = TextStyle.Default,
-                autoWarpMode = true,
-                originMode = false,
-                graphicCharacterSet = GraphicCharacterSet(),
-                underlineColor = -1,
-            )
-        )
+        CursorStoreStores.reset(terminalModel)
         document.getCurrentTerminalLineBuffer().resetTransientState()
     }
 
@@ -708,7 +698,8 @@ class ControlSequenceIntroducerProcessor(terminal: Terminal, reader: TerminalRea
         val mouseMode = terminalModel.getData(DataKey.MouseMode, MouseMode.MOUSE_REPORTING_NONE)
         val enabled: Boolean? = when (mode) {
             1 -> terminalModel.getData(DataKey.ApplicationCursorKeys, false)
-            2 -> terminalModel.getData(DataKey.VT52Mode, false)
+            // DECANM 置位表示 ANSI 模式，复位才是 VT52 模式
+            2 -> !terminalModel.getData(DataKey.VT52Mode, false)
             3 -> terminalModel.getData(DataKey.ColumnMode, false)
             4 -> terminalModel.getData(DataKey.SmoothScroll, false)
             5 -> terminalModel.getData(DataKey.ReverseVideo, false)
@@ -910,7 +901,8 @@ class ControlSequenceIntroducerProcessor(terminal: Terminal, reader: TerminalRea
                 }
                 // Designate VT52 mode (DECANM), VT100.
                 2 -> {
-                    terminalModel.setData(DataKey.VT52Mode, enable)
+                    // DECSET ?2 选择 ANSI 模式，DECRST ?2 才进入 VT52 模式
+                    terminalModel.setData(DataKey.VT52Mode, !enable)
                     if (log.isDebugEnabled) {
                         log.debug("VT52 mode (DECANM), VT100. $enable")
                     }

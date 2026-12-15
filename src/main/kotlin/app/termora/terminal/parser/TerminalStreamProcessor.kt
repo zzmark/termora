@@ -122,10 +122,11 @@ internal class TerminalStreamProcessor(private val terminal: Terminal, reader: T
             ControlCharacters.IND -> {
                 val doc = terminal.getDocument()
                 doc.getCurrentTerminalLineBuffer().pendingWrap = false
+                // IND 与 LF 规则相同（不受 LNM 影响）：区域底行滚动，其余下移但不越过屏幕底部
                 val pos = cursorModel.getPosition()
                 if (pos.y == terminalModel.getScrollingRegion().bottom) {
                     doc.newline()
-                } else {
+                } else if (pos.y < terminalModel.getRows()) {
                     cursorModel.move(CursorMove.Down)
                 }
                 TerminalState.READY

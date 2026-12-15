@@ -67,9 +67,16 @@ class DeviceControlStringProcessor(terminal: Terminal, reader: TerminalReader) :
 
         } while (reader.isNotEmpty())
 
-        processCommand(systemCommandSequence.getCommand())
-
-        systemCommandSequence.reset()
+        // 处理过程中抛出的异常不得让解析器停留在 DCS 状态，否则后续所有输出都会被吞掉
+        try {
+            processCommand(systemCommandSequence.getCommand())
+        } catch (e: Exception) {
+            if (log.isWarnEnabled) {
+                log.warn("Failed to process DCS", e)
+            }
+        } finally {
+            systemCommandSequence.reset()
+        }
 
         return TerminalState.READY
     }

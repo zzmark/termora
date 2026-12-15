@@ -14,6 +14,7 @@ import app.termora.terminal.Terminal
 import app.termora.terminal.DataKey
 import app.termora.terminal.Position
 import app.termora.terminal.input.MouseMode
+import app.termora.terminal.input.reportsMouse
 import app.termora.terminal.input.TerminalKeyEvent
 import app.termora.terminal.input.TerminalMouseButton
 import app.termora.terminal.input.TerminalMouseEvent
@@ -40,14 +41,11 @@ class TerminalPanelMouseTrackingAdapter internal constructor(
 
     private val terminalModel get() = terminal.getTerminalModel()
     private val mouseMode get() = terminalModel.getData(DataKey.MouseMode, MouseMode.MOUSE_REPORTING_NONE)
-    private val isNotMouseTracking get() = mouseMode == MouseMode.MOUSE_REPORTING_NONE
+    private val isNotMouseTracking get() = !mouseMode.reportsMouse
     private val isUrxvtMouseMode get() = terminalModel.getData(DataKey.urxvtMouseMode, false)
     private val isUTF8MouseMode get() = terminalModel.getData(DataKey.UTF8MouseMode, false)
     private val isSGRMouseMode get() = terminalModel.getData(DataKey.SGRMouseMode, false)
-    private val shouldSendMouseData
-        get() = mouseMode == MouseMode.MOUSE_REPORTING_NORMAL
-                || mouseMode == MouseMode.MOUSE_REPORTING_BUTTON_MOTION
-                || mouseMode == MouseMode.MOUSE_REPORTING_ALL_MOTION
+    private val shouldSendMouseData get() = mouseMode.reportsMouse
 
     private var pressedButton: TerminalMouseButton = TerminalMouseButton.None
     private var lastMotionPos: Position? = null

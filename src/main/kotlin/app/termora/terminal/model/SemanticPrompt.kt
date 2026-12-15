@@ -59,6 +59,17 @@ class SemanticPromptTracker {
         }
     }
 
+    /** 重排（调整列数）后按新的行号/列号改写所有标记；transform 返回 null 表示丢弃该标记 */
+    @Synchronized
+    fun remap(transform: (SemanticPromptMark) -> SemanticPromptMark?) {
+        val remapped = marks.mapNotNull(transform)
+        marks.clear()
+        marks.addAll(remapped)
+        if (lastMark != SemanticPromptMark.None) {
+            lastMark = transform(lastMark) ?: SemanticPromptMark.None
+        }
+    }
+
     @Synchronized
     fun clear() {
         marks.clear()

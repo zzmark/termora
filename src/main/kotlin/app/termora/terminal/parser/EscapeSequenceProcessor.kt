@@ -26,7 +26,17 @@ class EscapeSequenceProcessor(terminal: Terminal, reader: TerminalReader) : Abst
         private val log = LoggerFactory.getLogger(EscapeSequenceProcessor::class.java)
     }
 
+    // 两字符序列（ESC # / ESC SP / ESC %）的中间字符；第二个字符可能落在下一次读取中
+    private var pendingIntermediate: Char? = null
+
     override fun process(ch: Char): ProcessorState {
+        val intermediate = pendingIntermediate
+        if (intermediate != null) {
+            pendingIntermediate = null
+            processTwoCharSequence(intermediate, ch)
+            return TerminalState.READY
+        }
+
         var state = TerminalState.READY
         when (ch) {
             '[' -> {
@@ -258,7 +268,7 @@ class EscapeSequenceProcessor(terminal: Terminal, reader: TerminalReader) : Abst
                     // 超出底部滚动
                     if (oldPosition.y == terminalModel.getScrollingRegion().bottom) {
                         doc.newline()
-                    } else {
+                    } else if (oldPosition.y < terminalModel.getRows()) {
                         terminal.getCursorModel().move(CursorMove.Down)
                     }
 
@@ -351,17 +361,7 @@ class EscapeSequenceProcessor(terminal: Terminal, reader: TerminalReader) : Abst
                 terminalModel.setData(DataKey.CursorStyle, CursorStyle.Block)
                 terminalModel.setData(DataKey.CursorStyleCode, 2)
                 terminalModel.setData(DataKey.AlternateScreenBuffer, false)
-                terminalModel.setData(
-                    DataKey.SaveCursor,
-                    CursorStore(
-                        position = Position(1, 1),
-                        textStyle = TextStyle.Default,
-                        autoWarpMode = true,
-                        originMode = false,
-                        graphicCharacterSet = GraphicCharacterSet(),
-                        underlineColor = -1,
-                    )
-                )
+                CursorStoreStores.reset(terminalModel)
 
                 val doc = terminal.getDocument()
                 doc.getTerminalLineBuffer().resetTransientState()
@@ -418,7 +418,12 @@ class EscapeSequenceProcessor(terminal: Terminal, reader: TerminalReader) : Abst
             '#',
             ControlCharacters.SP,
             '%' -> {
-                processTwoCharSequence(ch, reader.read())
+                if (reader.isEmpty()) {
+                    pendingIntermediate = ch
+                    state = TerminalState.EscapeSequence
+                } else {
+                    processTwoCharSequence(ch, reader.read())
+                }
             }
 
             // String Terminator (ST  is 0x9c).
@@ -442,7 +447,7 @@ class EscapeSequenceProcessor(terminal: Terminal, reader: TerminalReader) : Abst
     private fun processTwoCharSequence(first: Char, second: Char) {
         if (first == '#') {
             // DEC Screen Alignment Test (DECALN), VT100.
-            if (second.digitToInt() == 8) {
+            if (second == '8') {
                 val cursorModel = terminal.getCursorModel()
                 val document = terminal.getDocument()
                 val region = terminalModel.getData(DataKey.ScrollingRegion)

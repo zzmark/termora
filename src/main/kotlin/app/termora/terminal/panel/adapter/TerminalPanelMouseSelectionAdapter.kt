@@ -19,6 +19,7 @@ import app.termora.terminal.DataKey
 import app.termora.terminal.Position
 import app.termora.terminal.document.mk_wcwidth
 import app.termora.terminal.input.MouseMode
+import app.termora.terminal.input.reportsMouse
 import app.termora.terminal.panel.TerminalPanel
 
 class TerminalPanelMouseSelectionAdapter(private val terminalPanel: TerminalPanel, private val terminal: Terminal) :
@@ -29,7 +30,7 @@ class TerminalPanelMouseSelectionAdapter(private val terminalPanel: TerminalPane
         get() = terminalModel.getData(
             DataKey.MouseMode,
             MouseMode.MOUSE_REPORTING_NONE
-        ) != MouseMode.MOUSE_REPORTING_NONE
+        ).reportsMouse
     private val isSelectCopy get() = terminalModel.getData(TerminalPanel.SelectCopy, false)
     private val selectionModel get() = terminal.getSelectionModel()
     private val wordBreakIterator = BreakIterator.getWordInstance()

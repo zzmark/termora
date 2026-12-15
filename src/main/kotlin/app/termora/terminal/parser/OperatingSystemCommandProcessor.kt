@@ -80,10 +80,16 @@ class OperatingSystemCommandProcessor internal constructor(
         } while (reader.isNotEmpty())
 
 
-        // process osc
-        processOperatingSystemCommandProcessor()
-
-        systemCommandSequence.reset()
+        // 处理过程中抛出的异常不得让解析器停留在 OSC 状态，否则后续所有输出都会被吞掉
+        try {
+            processOperatingSystemCommandProcessor()
+        } catch (e: Exception) {
+            if (log.isWarnEnabled) {
+                log.warn("Failed to process OSC", e)
+            }
+        } finally {
+            systemCommandSequence.reset()
+        }
 
         return TerminalState.READY
     }
@@ -289,7 +295,8 @@ class OperatingSystemCommandProcessor internal constructor(
         if (parts.size < 2) return
         val selection = parts[0]
         val payload = parts[1]
-        val validSelection = selection.isEmpty() || selection.any { it in "cpsq01234567" }
+        // 查询应答会原样带回 selection，必须逐字符校验，避免把远端注入的控制字符写回 PTY
+        val validSelection = selection.isEmpty() || selection.all { it in "cpsq01234567" }
         if (!validSelection) {
             if (log.isWarnEnabled) {
                 log.warn("Manipulate Selection Data. Unknown selection: {}", selection)

@@ -20,6 +20,24 @@ class TerminalLine {
     companion object {
         private const val BLINK_MASK = 1L shl 5
 
+        /**
+         * 渲染缓存（RenderedCell 数组）的全局上限。滚动历史中的行不会再修改，
+         * 若不淘汰，用户滚动浏览过的每一行都会一直持有缓存。按缓存创建顺序淘汰最旧的。
+         */
+        internal const val MAX_RENDER_CACHED_LINES = 2048
+        private val renderCacheOrder = ArrayDeque<Pair<TerminalLine, Array<RenderedCell>>>()
+
+        private fun trackRenderCache(line: TerminalLine, cells: Array<RenderedCell>) {
+            synchronized(renderCacheOrder) {
+                renderCacheOrder.addLast(line to cells)
+                while (renderCacheOrder.size > MAX_RENDER_CACHED_LINES) {
+                    val (old, oldCells) = renderCacheOrder.removeFirst()
+                    // 仅当该行仍持有同一份缓存时才释放，已被 markDirty 重建的新缓存不受影响
+                    if (old.cachedGraphemes === oldCells) old.cachedGraphemes = null
+                }
+            }
+        }
+
         fun createBlank(cols: Int, attr: TextStyle = TextStyle.Default): TerminalLine {
             val line = TerminalLine()
             line.fill(cols, Char.Null, attr)
@@ -169,6 +187,13 @@ class TerminalLine {
             other.underlineColors?.get(idx)?.let { getOrCreateUnderlineColors()[dest] = it }
             other.hyperlinks?.get(idx)?.let { getOrCreateHyperlinks()[dest] = it }
         }
+        // 重排（合并/切分换行段）时保留起始列落在复制范围内的 Sixel 图像切片，并平移到新位置
+        other.imageSlices?.forEach { s ->
+            if (s.startCol in start until end) {
+                val list = imageSlices ?: mutableListOf<TerminalImageSlice>().also { imageSlices = it }
+                list.add(s.copy(startCol = base + (s.startCol - start), colCount = min(s.colCount, end - s.startCol)))
+            }
+        }
         markDirty()
     }
 
@@ -257,7 +282,8 @@ class TerminalLine {
     fun getText(): String {
         val sb = StringBuilder()
 
-        if (chars.isEmpty() || chars.get(0).isNull) {
+        // 首格为空（Null）但后面仍有文字时（例如 DECLRMM 下的行复制）也要返回文本，Null 视为空格
+        if (chars.isEmpty()) {
             return sb.toString()
         }
 
@@ -488,6 +514,7 @@ class TerminalLine {
         }
         val array = result.toTypedArray()
         cachedGraphemes = array
+        trackRenderCache(this, array)
         return array
     }
 
